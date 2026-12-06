@@ -204,6 +204,7 @@ namespace EZShare.UI
             // 与资源管理器一致：单击选中，Ctrl 切换，Shift 连选，双击打开
             tile.MouseLeftButtonUp += (s, e) =>
             {
+                if (e.ClickCount > 1) return;
                 bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
                 bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
                 if (shift && _lastClickedPath != null)
@@ -223,7 +224,10 @@ namespace EZShare.UI
                     UpdateSelectionBar();
                 }
             };
-            tile.MouseDoubleClick += (s, e) => { ClearSelection(); _model.OpenEntry(entry); };
+            tile.MouseLeftButtonDown += (s, e) =>
+            {
+                if (e.ClickCount == 2) { ClearSelection(); _model.OpenEntry(entry); }
+            };
             tile.MouseRightButtonUp += (s, e) =>
             {
                 if (!_selection.Contains(entry.RelativePath))
