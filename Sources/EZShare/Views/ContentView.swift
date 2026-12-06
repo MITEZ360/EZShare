@@ -11,6 +11,7 @@ struct ContentView: View {
     @State private var draftText = ""
     @State private var isDropTarget = false
     @State private var pendingDelete: ShareEntry?
+    @State private var fileQuery = ""
 
     var body: some View {
         ZStack {
@@ -355,6 +356,11 @@ struct ContentView: View {
                     .opacity(isDropTarget ? 1 : 0)
             )
 
+            if model.fileEntries.count > 6 {
+                fileSearchField
+                    .padding(.bottom, 8)
+            }
+
             if model.fileEntries.isEmpty {
                 VStack(spacing: 5) {
                     Image(systemName: "tray")
@@ -366,15 +372,26 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 22)
+            } else if filteredEntries.isEmpty {
+                VStack(spacing: 5) {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 16, weight: .light))
+                        .foregroundStyle(.tertiary)
+                    Text("没有匹配「\(fileQuery)」的项目")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 22)
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(model.fileEntries) { entry in
+                        ForEach(filteredEntries) { entry in
                             fileRow(entry)
                             Divider().opacity(0.35)
                         }
                     }
-                    .animation(.easeOut(duration: 0.22), value: model.fileEntries.map(\.id))
+                    .animation(.easeOut(duration: 0.22), value: filteredEntries.map(\.id))
                 }
             }
         }
@@ -398,6 +415,40 @@ struct ContentView: View {
             }
             return true
         }
+    }
+
+    private var filteredEntries: [ShareEntry] {
+        let query = fileQuery.trimmingCharacters(in: .whitespaces)
+        guard !query.isEmpty else { return model.fileEntries }
+        return model.fileEntries.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var fileSearchField: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.tertiary)
+            TextField("筛选当前目录的文件", text: $fileQuery)
+                .textFieldStyle(.plain)
+                .font(.system(size: 11.5))
+            if !fileQuery.isEmpty {
+                Button {
+                    fileQuery = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(.tertiary)
+                }
+                .buttonStyle(.plain)
+                .help("清除筛选")
+            }
+        }
+        .padding(.horizontal, 9)
+        .frame(height: 28)
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(Color.primary.opacity(0.045))
+        )
     }
 
     private func fileRow(_ entry: ShareEntry) -> some View {

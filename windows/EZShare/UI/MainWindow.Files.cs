@@ -50,7 +50,45 @@ namespace EZShare.UI
 
             DockPanel.SetDock(actions, Dock.Right);
             toolbar.Children.Add(actions);
+
+            // 筛选：文件多的时候不必翻页找
+            var searchBox = new TextBox {
+                Width = 190, Height = 30, FontSize = 12, Text = _fileQuery,
+                Padding = new Thickness(8, 5, 8, 5), BorderBrush = Theme.LineBrush, BorderThickness = new Thickness(1),
+                VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 0, 0, 0),
+                ToolTip = "按名称筛选当前目录"
+            };
+            searchBox.TextChanged += (s, e) => { _fileQuery = searchBox.Text.Trim(); ApplyFileFilter(); };
+            DockPanel.SetDock(searchBox, Dock.Left);
+            toolbar.Children.Add(searchBox);
+
             root.Children.Add(toolbar);
+
+            // 访问地址：在文件页直接给出，可复制可打开，不必先去找二维码
+            if (!_model.IsJoined && _model.IsRunning && _model.Urls.Count > 0)
+            {
+                var bar = new Border {
+                    Background = new SolidColorBrush(Color.FromRgb(0xF2, 0xF2, 0xF2)),
+                    CornerRadius = new CornerRadius(10), Padding = new Thickness(12, 8, 12, 8),
+                    Margin = new Thickness(0, 0, 0, 12)
+                };
+                var line = new DockPanel { LastChildFill = true };
+                var openBtn = new Button { Content = "打开", Style = (Style)FindResource("GhostButton"), Margin = new Thickness(8, 0, 0, 0) };
+                openBtn.Click += (s, e) => { try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(_model.PrimaryUrl) { UseShellExecute = true }); } catch { } };
+                var copyBtn = new Button { Content = "复制链接", Style = (Style)FindResource("GhostButton"), Margin = new Thickness(8, 0, 0, 0) };
+                copyBtn.Click += (s, e) => { _model.Copy(_model.PrimaryUrl); ShowToast("链接已复制"); };
+                DockPanel.SetDock(openBtn, Dock.Right);
+                DockPanel.SetDock(copyBtn, Dock.Right);
+                line.Children.Add(openBtn);
+                line.Children.Add(copyBtn);
+                line.Children.Add(new TextBlock {
+                    Text = _model.PrimaryUrl, FontSize = 12.5, FontFamily = new FontFamily("Consolas"),
+                    Foreground = Theme.InkBrush, VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = _model.PrimaryUrl
+                });
+                bar.Child = line;
+                root.Children.Add(bar);
+            }
 
             if (!string.IsNullOrEmpty(_model.BrowsePath))
             {
@@ -90,6 +128,7 @@ namespace EZShare.UI
             }
             card.Child = _fileList;
             root.Children.Add(card);
+            ApplyFileFilter();
 
             // 启动/停止服务提示
             if (!_model.IsRunning && !_model.IsJoined)
@@ -144,12 +183,29 @@ namespace EZShare.UI
             };
             sp.Children.Add(meta);
             tile.Child = sp;
+            tile.Tag = entry.Name;
 
             tile.MouseLeftButtonUp += (s, e) => _model.OpenEntry(entry);
             tile.MouseRightButtonUp += (s, e) => ShowFileMenu(tile, entry);
             Theme.AttachPress(tile);
             Theme.FadeIn(tile, index);
             return tile;
+        }
+
+        /// <summary>按名称筛选当前目录的磁贴，保持不重建列表，输入时不丢焦点。</summary>
+        private void ApplyFileFilter()
+        {
+            if (_fileList == null) return;
+            string query = (_fileQuery ?? "").ToLowerInvariant();
+            foreach (var child in _fileList.Children)
+            {
+                var tile = child as Border;
+                if (tile == null) continue;
+                string name = (tile.Tag as string) ?? "";
+                tile.Visibility = string.IsNullOrEmpty(query) || name.ToLowerInvariant().Contains(query)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            }
         }
 
         private void ShowFileMenu(FrameworkElement anchor, ShareEntry entry)

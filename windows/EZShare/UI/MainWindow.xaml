@@ -30,7 +30,9 @@
                     </StackPanel>
                 </StackPanel>
                 <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border x:Name="StatusPill" CornerRadius="12" Padding="11,6" Background="#E6F8F3" Margin="0,0,8,0" Cursor="Hand">
+                    <Button x:Name="PowerButton" Content="启动共享" Style="{StaticResource PrimaryButton}"
+                            Padding="14,7" Margin="0,0,8,0" Click="Power_Click"/>
+                    <Border x:Name="StatusPill" CornerRadius="12" Padding="11,6" Background="#E6F8F3">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <Ellipse x:Name="StatusDot" Width="7" Height="7" Fill="#00C29A" Margin="0,0,6,0"/>
                             <TextBlock x:Name="StatusText" Text="未启动" FontSize="11.5" FontWeight="SemiBold" Foreground="#00C29A"/>

@@ -67,6 +67,8 @@ final class Router {
             return handleTextPage(request, settings: settings)
         case "/download":
             return handleDownload(request, settings: settings)
+        case "/api/zip":
+            return handleZip(request, settings: settings)
         case "/api/info":
             return .json([
                 "ok": true,
@@ -260,6 +262,107 @@ final class Router {
             body: .file(url: url, offset: start, length: length)
         )
     }
+
+    // MARK: - 打包下载
+
+    /// `GET /api/zip?dir=<目录>&names=<JSON 数组>`：把当前目录或选中的项目打成一个 zip。
+    /// 名字来自网页里勾选的行；不传 names 表示整个目录。
+    private func handleZip(_ request: HTTPRequest, settings: ShareSettings) -> HTTPResponse {
+        guard request.method == "GET" else {
+            return .json(["ok": false, "error": "方法不允许"], status: 405)
+        }
+        let relative = (request.query["dir"] ?? "").trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        guard let directory = PathResolver.resolve(relative, in: settings.rootURL) else {
+            return .json(["ok": false, "error": "路径越界"], status: 403)
+        }
+        var isDirectory: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: directory.path, isDirectory: &isDirectory),
+              isDirectory.boolValue else {
+            return .json(["ok": false, "error": "目录不存在"], status: 404)
+        }
+
+        var requested: [String] = []
+        if let raw = request.query["names"], !raw.isEmpty,
+           let data = raw.data(using: .utf8),
+           let list = try? JSONSerialization.jsonObject(with: data) as? [String] {
+            requested = list
+        }
+
+        // 只接受当前目录下的直接子项，避免目录穿越。
+        var targets: [String] = []
+        for name in requested {
+            guard !name.isEmpty, name != ".", name != "..",
+                  !name.contains("/"), !name.contains("\\") else { continue }
+            let candidate = directory.appendingPathComponent(name)
+            guard FileManager.default.fileExists(atPath: candidate.path) else { continue }
+            targets.append(name)
+        }
+        if !requested.isEmpty && targets.isEmpty {
+            return .json(["ok": false, "error": "选中的项目都不存在"], status: 404)
+        }
+
+        let manager = FileManager.default
+        let workDirectory = manager.temporaryDirectory.appendingPathComponent("EZShareZip", isDirectory: true)
+        try? manager.createDirectory(at: workDirectory, withIntermediateDirectories: true)
+
+        // 顺手清掉一小时前留下的临时包
+        if let old = try? manager.contentsOfDirectory(
+            at: workDirectory,
+            includingPropertiesForKeys: [.contentModificationDateKey]
+        ) {
+            for url in old {
+                let date = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? Date()
+                if Date().timeIntervalSince(date) > 3600 { try? manager.removeItem(at: url) }
+            }
+        }
+
+        let zipURL = workDirectory.appendingPathComponent("\(UUID().uuidString).zip")
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+        process.currentDirectoryURL = directory
+        var arguments = ["-r", "-X", "-q", zipURL.path, "--"]
+        if targets.isEmpty {
+            arguments.append("./")
+        } else {
+            arguments.append(contentsOf: targets.map { "./" + $0 })
+        }
+        process.arguments = arguments
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return .json(["ok": false, "error": "打包失败：\(error.localizedDescription)"], status: 500)
+        }
+        guard process.terminationStatus == 0,
+              let attributes = try? manager.attributesOfItem(atPath: zipURL.path),
+              let size = attributes[.size] as? Int64, size > 0 else {
+            try? manager.removeItem(at: zipURL)
+            return .json(["ok": false, "error": "打包失败"], status: 500)
+        }
+
+        let base = (targets.count == 1 ? targets[0] : settings.shareName)
+        let stamp = Self.zipStamp.string(from: Date())
+        let name = "\(base)-\(stamp).zip"
+        return HTTPResponse(
+            status: 200,
+            headers: [
+                "Content-Type": "application/zip",
+                "Content-Length": "\(size)",
+                "Content-Disposition": "attachment; filename=\"ezshare-\(stamp).zip\"; filename*=UTF-8''\(name.urlEncoded)"
+            ],
+            body: .file(url: zipURL, offset: 0, length: size)
+        )
+    }
+
+    private static let zipStamp: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyyMMdd-HHmm"
+        return formatter
+    }()
 
     private func disposition(for url: URL) -> String {
         let name = url.lastPathComponent

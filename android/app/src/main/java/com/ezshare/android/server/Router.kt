@@ -4,12 +4,15 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileInputStream
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.URLDecoder
 import java.util.Collections
 import java.util.Locale
 import java.util.UUID
+import java.util.zip.ZipOutputStream
 
 data class Req(
     val method: String,
@@ -301,6 +304,8 @@ class Router(
                 }
             }
 
+            req.path == "/api/zip" && req.method == "GET" -> handleZip(req)
+
             req.path == "/api/text/download" && req.method == "GET" -> {
                 val id = req.query["id"] ?: ""
                 val item = texts.list().firstOrNull { it.id == id }
@@ -316,6 +321,77 @@ class Router(
             }
 
             else -> html(web.errorPage(404, "找不到这个地址"), 404)
+        }
+    }
+
+    private fun handleZip(req: Req): Res {
+        val dir = (req.query["dir"] ?: "").trim('/')
+        val names = mutableListOf<String>()
+        val raw = req.query["names"]
+        if (!raw.isNullOrEmpty()) {
+            try {
+                val array = JSONArray(raw)
+                for (i in 0 until array.length()) names.add(array.optString(i))
+            } catch (_: Exception) {
+            }
+        }
+
+        // 只接受当前目录下的直接子项
+        val targets = names.mapNotNull { name ->
+            if (name.isEmpty() || name == "." || name == ".." || name.contains('/') || name.contains('\\')) null
+            else root.node(if (dir.isEmpty()) name else "$dir/$name")
+        }
+        if (names.isNotEmpty() && targets.isEmpty()) {
+            return okJson(JSONObject().put("ok", false).put("error", "选中的项目都不存在"), 404)
+        }
+        val items = if (names.isEmpty()) root.list(dir) else targets
+        if (items.isEmpty()) {
+            return okJson(JSONObject().put("ok", false).put("error", "目录为空"), 404)
+        }
+
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(java.util.Date())
+        val zipFile = File(context.cacheDir, "ez-${UUID.randomUUID()}.zip")
+        try {
+            ZipOutputStream(zipFile.outputStream().buffered()).use { out ->
+                for (item in items) addToZip(out, item.relativePath, item.name)
+            }
+        } catch (e: Exception) {
+            runCatching { zipFile.delete() }
+            return okJson(JSONObject().put("ok", false).put("error", "打包失败：${e.message}"), 500)
+        }
+        cleanupZips()
+
+        val base = if (items.size == 1 && names.isNotEmpty()) items[0].name else root.displayName
+        val downloadName = "$base-$stamp.zip"
+        val stream = runCatching { FileInputStream(zipFile) }.getOrNull()
+            ?: return okJson(JSONObject().put("ok", false).put("error", "打包失败"), 500)
+        return Res(
+            200, "application/zip", ByteArray(0),
+            mapOf("Content-Disposition" to "attachment; filename=\"ezshare-$stamp.zip\"; filename*=UTF-8''${WebUI.enc(downloadName)}"),
+            stream, zipFile.length(), 0
+        )
+    }
+
+    private fun addToZip(out: ZipOutputStream, path: String, entryName: String) {
+        val node = root.node(path) ?: return
+        if (node.isDirectory) {
+            out.putNextEntry(java.util.zip.ZipEntry("$entryName/"))
+            out.closeEntry()
+            for (child in root.list(path)) addToZip(out, child.relativePath, "$entryName/${child.name}")
+        } else {
+            out.putNextEntry(java.util.zip.ZipEntry(entryName))
+            root.openInput(path)?.use { it.copyTo(out, 64 * 1024) }
+            out.closeEntry()
+        }
+    }
+
+    /// 清掉一小时前生成的临时包，避免缓存目录无限增长
+    private fun cleanupZips() {
+        val cutoff = System.currentTimeMillis() - 3600_000L
+        context.cacheDir.listFiles()?.forEach { file ->
+            if (file.name.startsWith("ez-") && file.name.endsWith(".zip") && file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
         }
     }
 

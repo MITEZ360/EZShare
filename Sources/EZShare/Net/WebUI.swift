@@ -61,8 +61,9 @@ enum WebUI {
     private static let copyIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2.2"/><path d="M5.5 14.5A1.8 1.8 0 0 1 4 12.7V5.8A1.8 1.8 0 0 1 5.8 4h6.9a1.8 1.8 0 0 1 1.8 1.5"/></svg>"#
     private static let refreshIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 12a7 7 0 1 1-2-4.9"/><path d="M19 4.5V8h-3.5"/></svg>"#
     private static let searchIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.2"/><path d="M16 16l3.4 3.4"/></svg>"#
-    private static let plusIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><path d="M12 5.5v13M5.5 12h13"/></svg>"#
+    private static let plusIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2 2 0 0 1 5 5.5h3.6c.5 0 1 .2 1.4.6l1 1c.4.4.9.6 1.4.6H19a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 11.6v5"/><path d="M9.5 14.1h5"/></svg>"#
     private static let uploadIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V5"/><path d="M7.8 9.2L12 5l4.2 4.2"/><path d="M5 18.5h14"/></svg>"#
+    private static let archiveIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8.2l8-4 8 4v7.6l-8 4-8-4z"/><path d="M4 8.2l8 4 8-4"/><path d="M12 12.2v7.6"/></svg>"#
     private static let emptyIcon = #"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5A2 2 0 0 1 5.5 6.5h3.2c.5 0 1 .2 1.3.5l.9.9c.3.3.8.5 1.3.5h6.3a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></svg>"#
 
     // MARK: - 页面骨架
@@ -135,27 +136,39 @@ enum WebUI {
 
         let tableBody: String
         if isEmpty {
+            let cta = settings.allowUpload
+                ? "<div style=\"margin-top:14px\"><button class=\"btn primary\" data-upload-trigger>\(uploadIcon)上传文件</button></div>"
+                : ""
             tableBody = """
-            <div class="empty">\(emptyIcon)<h3>这个目录还是空的</h3><p>\(settings.allowUpload ? "拖入文件，或点击右上角上传" : "向共享目录放入文件后会显示在这里")</p></div>
+            <div class="empty">\(emptyIcon)<h3>这个目录还是空的</h3><p>\(settings.allowUpload ? "拖入文件，或点击下方按钮上传" : "向共享目录放入文件后会显示在这里")</p>\(cta)</div>
             """
         } else {
             tableBody = """
             <table>
-            <thead><tr><th>名称</th><th class="size">大小</th><th class="time">修改时间</th><th></th></tr></thead>
+            <thead><tr>
+            <th class="sel"><input type="checkbox" class="pick" id="pick-all" aria-label="全选" title="全选"></th>
+            <th class="name sortable" data-sort="name" aria-sort="none">名称<i class="ind"></i></th>
+            <th class="size sortable" data-sort="size">大小<i class="ind"></i></th>
+            <th class="time sortable" data-sort="time">修改时间<i class="ind"></i></th>
+            <th class="actions"></th>
+            </tr></thead>
             <tbody>\(rows)</tbody>
             </table>
             """
         }
 
-        let toolbarButtons: String
+        var toolbarButtons = ""
         if settings.allowUpload {
-            toolbarButtons = """
-            <button class="btn" id="btn-mkdir">\(plusIcon)新建文件夹</button>
-            <button class="btn primary" id="btn-upload">\(uploadIcon)上传文件</button>
+            toolbarButtons += """
+            <button class="btn" id="btn-mkdir" title="新建文件夹">\(plusIcon)<span class="lbl">新建文件夹</span></button>
+            <button class="btn primary" id="btn-upload">\(uploadIcon)<span class="lbl">上传文件</span></button>
             <input type="file" id="picker" multiple hidden>
             """
-        } else {
-            toolbarButtons = ""
+        }
+        if !isEmpty {
+            toolbarButtons += """
+            <button class="btn" id="btn-zip-dir" title="把当前目录打包成 zip">\(archiveIcon)<span class="lbl">打包下载</span></button>
+            """
         }
 
         let countText = isEmpty ? "空目录" : "\(entries.count) 个项目"
@@ -207,20 +220,28 @@ enum WebUI {
         let childPath = relativePath.isEmpty ? entry.name : relativePath + "/" + entry.name
         let encoded = childPath.urlEncoded
         let href = entry.isDirectory ? "/?path=\(encoded)" : "/download?path=\(encoded)"
+        let isDir = entry.isDirectory ? "1" : "0"
+        let sizeCell = entry.isDirectory ? "—" : sizeText(entry.size)
+        let subCell = entry.isDirectory
+            ? "文件夹"
+            : "\(sizeText(entry.size)) · \(dateText(entry.modified))"
 
         var actions = ""
-        if !entry.isDirectory {
-            actions += "<a class=\"btn ghost icon act\" href=\"/download?path=\(encoded)\" title=\"下载\">\(downloadIcon)</a>"
+        if entry.isDirectory {
+            actions += "<button class=\"btn ghost icon act\" data-zip=\"\(encoded)\" title=\"打包下载此文件夹\">\(archiveIcon)</button>"
+        } else {
+            // 下载是这一页的主操作：常驻显示、带文字、点击区域足够大
+            actions += "<a class=\"btn dl\" href=\"/download?path=\(encoded)\" title=\"下载 \(esc(entry.name))\">\(downloadIcon)<span class=\"lbl\">下载</span></a>"
         }
+        actions += "<button class=\"btn ghost icon act\" data-copylink=\"\(encoded)\" data-copydir=\"\(isDir)\" title=\"复制链接\">\(copyIcon)</button>"
         if settings.allowDelete {
-            actions += "<button class=\"btn ghost icon act\" data-del=\"\(encoded)\" data-isdir=\"\(entry.isDirectory ? "1" : "0")\" data-name-text=\"\(esc(entry.name))\" title=\"删除\">\(trashIcon)</button>"
+            actions += "<button class=\"btn ghost icon act\" data-del=\"\(encoded)\" data-isdir=\"\(isDir)\" data-name-text=\"\(esc(entry.name))\" title=\"删除\">\(trashIcon)</button>"
         }
-
-        let sizeCell = entry.isDirectory ? "—" : sizeText(entry.size)
 
         return """
-        <tr data-name="\(esc(entry.name))">
-        <td class="name"><a class="rowlink" href="\(href)"><span class="icon \(category.label)">\(icon(for: category))</span><span class="fname">\(esc(entry.name))</span></a></td>
+        <tr data-name="\(esc(entry.name))" data-path="\(esc(childPath))" data-size="\(entry.isDirectory ? 0 : entry.size)" data-time="\(Int(entry.modified.timeIntervalSince1970))" data-isdir="\(isDir)">
+        <td class="sel"><input type="checkbox" class="pick" aria-label="选择 \(esc(entry.name))"></td>
+        <td class="name"><a class="rowlink" href="\(href)"\(entry.isDirectory ? "" : " target=\"_blank\" rel=\"noopener\"")><span class="icon \(category.label)">\(icon(for: category))</span><span class="meta"><span class="fname" title="\(esc(entry.name))">\(esc(entry.name))</span><span class="fsub">\(subCell)</span></span></a></td>
         <td class="size">\(sizeCell)</td>
         <td class="time">\(dateText(entry.modified))</td>
         <td class="actions">\(actions)</td>

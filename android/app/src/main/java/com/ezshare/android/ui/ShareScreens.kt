@@ -59,6 +59,9 @@ fun FilesScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var showMkdir by remember { mutableStateOf(false) }
     var folderName by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    val visibleEntries = if (query.isBlank()) state.fileEntries
+        else state.fileEntries.filter { it.name.contains(query.trim(), ignoreCase = true) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -127,10 +130,22 @@ fun FilesScreen(
                     }
                 }
             }
+            if (state.fileEntries.size > 6) {
+                item {
+                    EzTextField(
+                        value = query,
+                        onValueChange = { query = it },
+                        label = "筛选当前目录",
+                        modifier = Modifier.padding(bottom = 2.dp)
+                    )
+                }
+            }
             if (state.fileEntries.isEmpty()) {
                 item { EzEmptyState(Icons.Outlined.Folder, "这里还是空的", "点击右下角添加文件") }
+            } else if (visibleEntries.isEmpty()) {
+                item { EzEmptyState(Icons.Outlined.Folder, "没有匹配的项目", "换个关键词试试") }
             } else {
-                items(state.fileEntries, key = { it.relativePath }) { entry ->
+                items(visibleEntries, key = { it.relativePath }) { entry ->
                     val press = remember { MutableInteractionSource() }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))

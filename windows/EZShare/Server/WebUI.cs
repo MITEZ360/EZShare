@@ -24,8 +24,9 @@ namespace EZShare.Server
         private const string CopyIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><rect x=\"9\" y=\"9\" width=\"11\" height=\"11\" rx=\"2.2\"/><path d=\"M5.5 14.5A1.8 1.8 0 0 1 4 12.7V5.8A1.8 1.8 0 0 1 5.8 4h6.9a1.8 1.8 0 0 1 1.8 1.5\"/></svg>";
         private const string RefreshIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M19 12a7 7 0 1 1-2-4.9\"/><path d=\"M19 4.5V8h-3.5\"/></svg>";
         private const string SearchIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><circle cx=\"11\" cy=\"11\" r=\"6.2\"/><path d=\"M16 16l3.4 3.4\"/></svg>";
-        private const string PlusIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.9\" stroke-linecap=\"round\"><path d=\"M12 5.5v13M5.5 12h13\"/></svg>";
+        private const string PlusIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.7\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3 7.5A2 2 0 0 1 5 5.5h3.6c.5 0 1 .2 1.4.6l1 1c.4.4.9.6 1.4.6H19a2 2 0 0 1 2 2v7.8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/><path d=\"M12 11.6v5\"/><path d=\"M9.5 14.1h5\"/></svg>";
         private const string UploadIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M12 16V5\"/><path d=\"M7.8 9.2L12 5l4.2 4.2\"/><path d=\"M5 18.5h14\"/></svg>";
+        private const string ZipIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.8\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M4 8.2l8-4 8 4v7.6l-8 4-8-4z\"/><path d=\"M4 8.2l8 4 8-4\"/><path d=\"M12 12.2v7.6\"/></svg>";
         private const string EmptyIcon = "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.4\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M3.5 8.5A2 2 0 0 1 5.5 6.5h3.2c.5 0 1 .2 1.3.5l.9.9c.3.3.8.5 1.3.5h6.3a2 2 0 0 1 2 2v6.2a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z\"/></svg>";
 
         public static string Esc(string text)
@@ -112,19 +113,30 @@ namespace EZShare.Server
             sb.Append("<span class=\"count\" id=\"count\">").Append(entries.Count == 0 ? "空目录" : entries.Count + " 个项目").Append("</span>");
             if (settings.AllowUpload)
             {
-                sb.Append("<button class=\"btn\" id=\"btn-mkdir\">").Append(PlusIcon).Append("新建文件夹</button>");
-                sb.Append("<button class=\"btn primary\" id=\"btn-upload\">").Append(UploadIcon).Append("上传文件</button>");
+                sb.Append("<button class=\"btn\" id=\"btn-mkdir\" title=\"新建文件夹\">").Append(PlusIcon).Append("<span class=\"lbl\">新建文件夹</span></button>");
+                sb.Append("<button class=\"btn primary\" id=\"btn-upload\">").Append(UploadIcon).Append("<span class=\"lbl\">上传文件</span></button>");
                 sb.Append("<input type=\"file\" id=\"picker\" multiple hidden>");
+            }
+            if (entries.Count > 0)
+            {
+                sb.Append("<button class=\"btn\" id=\"btn-zip-dir\" title=\"把当前目录打包成 zip\">").Append(ZipIcon).Append("<span class=\"lbl\">打包下载</span></button>");
             }
             sb.Append("</div>");
             if (entries.Count == 0)
             {
                 sb.Append("<div class=\"empty\">").Append(EmptyIcon).Append("<h3>这个目录还是空的</h3><p>")
-                  .Append(settings.AllowUpload ? "拖入文件，或点击右上角上传" : "向共享目录放入文件后会显示在这里").Append("</p></div>");
+                  .Append(settings.AllowUpload ? "拖入文件，或点击下方按钮上传" : "向共享目录放入文件后会显示在这里").Append("</p>");
+                if (settings.AllowUpload) sb.Append("<div style=\"margin-top:14px\"><button class=\"btn primary\" data-upload-trigger>").Append(UploadIcon).Append("上传文件</button></div>");
+                sb.Append("</div>");
             }
             else
             {
-                sb.Append("<table><thead><tr><th>名称</th><th class=\"size\">大小</th><th class=\"time\">修改时间</th><th></th></tr></thead><tbody>");
+                sb.Append("<table><thead><tr>");
+                sb.Append("<th class=\"sel\"><input type=\"checkbox\" class=\"pick\" id=\"pick-all\" aria-label=\"全选\" title=\"全选\"></th>");
+                sb.Append("<th class=\"name sortable\" data-sort=\"name\" aria-sort=\"none\">名称<i class=\"ind\"></i></th>");
+                sb.Append("<th class=\"size sortable\" data-sort=\"size\">大小<i class=\"ind\"></i></th>");
+                sb.Append("<th class=\"time sortable\" data-sort=\"time\">修改时间<i class=\"ind\"></i></th>");
+                sb.Append("<th class=\"actions\"></th></tr></thead><tbody>");
                 foreach (var entry in entries) sb.Append(Row(entry, relativePath, settings));
                 sb.Append("</tbody></table>");
             }
@@ -156,16 +168,27 @@ namespace EZShare.Server
             string childPath = string.IsNullOrEmpty(relativePath) ? entry.Name : relativePath + "/" + entry.Name;
             string encoded = UrlEncode(childPath);
             string href = entry.IsDirectory ? "/?path=" + encoded : "/download?path=" + encoded;
+            string isDir = entry.IsDirectory ? "1" : "0";
             var actions = new System.Text.StringBuilder();
-            if (!entry.IsDirectory) actions.Append("<a class=\"btn ghost icon act\" href=\"/download?path=").Append(encoded).Append("\" title=\"下载\">").Append(DownloadIcon).Append("</a>");
+            if (entry.IsDirectory)
+                actions.Append("<button class=\"btn ghost icon act\" data-zip=\"").Append(encoded).Append("\" title=\"打包下载此文件夹\">").Append(ZipIcon).Append("</button>");
+            else
+                actions.Append("<a class=\"btn dl\" href=\"/download?path=").Append(encoded).Append("\" title=\"下载 ").Append(Esc(entry.Name)).Append("\">")
+                       .Append(DownloadIcon).Append("<span class=\"lbl\">下载</span></a>");
+            actions.Append("<button class=\"btn ghost icon act\" data-copylink=\"").Append(encoded).Append("\" data-copydir=\"").Append(isDir).Append("\" title=\"复制链接\">").Append(CopyIcon).Append("</button>");
             if (settings.AllowDelete)
                 actions.Append("<button class=\"btn ghost icon act\" data-del=\"").Append(encoded).Append("\" data-isdir=\"")
-                    .Append(entry.IsDirectory ? "1" : "0").Append("\" data-name-text=\"").Append(Esc(entry.Name)).Append("\" title=\"删除\">").Append(TrashIcon).Append("</button>");
+                    .Append(isDir).Append("\" data-name-text=\"").Append(Esc(entry.Name)).Append("\" title=\"删除\">").Append(TrashIcon).Append("</button>");
             var category = entry.IsDirectory ? FileCategory.Folder : MimeTypes.Category(entry.Name);
             string sizeCell = entry.IsDirectory ? "—" : SizeText(entry.Size);
-            return "<tr data-name=\"" + Esc(entry.Name) + "\"><td class=\"name\"><a class=\"rowlink\" href=\"" + href + "\">" +
+            string subCell = entry.IsDirectory ? "文件夹" : SizeText(entry.Size) + " · " + DateText(entry.Modified);
+            long epoch = (long)(entry.Modified.ToUniversalTime() - TimeCompat.UnixEpoch).TotalSeconds;
+            return "<tr data-name=\"" + Esc(entry.Name) + "\" data-path=\"" + Esc(childPath) + "\" data-size=\"" + (entry.IsDirectory ? 0 : entry.Size) +
+                "\" data-time=\"" + epoch + "\" data-isdir=\"" + isDir + "\">" +
+                "<td class=\"sel\"><input type=\"checkbox\" class=\"pick\" aria-label=\"选择 " + Esc(entry.Name) + "\"></td>" +
+                "<td class=\"name\"><a class=\"rowlink\" href=\"" + href + "\"" + (entry.IsDirectory ? "" : " target=\"_blank\" rel=\"noopener\"") + ">" +
                 "<span class=\"icon " + MimeTypes.CategoryLabel(category) + "\">" + IconFor(category) + "</span>" +
-                "<span class=\"fname\">" + Esc(entry.Name) + "</span></a></td>" +
+                "<span class=\"meta\"><span class=\"fname\" title=\"" + Esc(entry.Name) + "\">" + Esc(entry.Name) + "</span><span class=\"fsub\">" + subCell + "</span></span></a></td>" +
                 "<td class=\"size\">" + sizeCell + "</td><td class=\"time\">" + DateText(entry.Modified) + "</td>" +
                 "<td class=\"actions\">" + actions + "</td></tr>";
         }

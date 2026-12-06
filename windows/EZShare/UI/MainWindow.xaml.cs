@@ -20,6 +20,7 @@ namespace EZShare.UI
         private System.Windows.Forms.FolderBrowserDialog _folderDialog;
         private TextBox _textInput;
         private WrapPanel _fileList;
+        private string _fileQuery = "";
         private StackPanel _textList;
         private StackPanel _deviceList;
 
@@ -29,6 +30,11 @@ namespace EZShare.UI
             _model = model;
             _model.OnChanged = Refresh;
             Refresh();
+        }
+
+        private void Power_Click(object sender, RoutedEventArgs e)
+        {
+            _model.Toggle();
         }
 
         private void Tab_Click(object sender, RoutedEventArgs e)
@@ -58,6 +64,12 @@ namespace EZShare.UI
                 FooterText.Text = _model.IsJoined
                     ? "已加入 " + (_model.RemoteInfo?.Name ?? "远端共享") + " · 本地服务已暂停"
                     : "局域网直连 · 不经云端";
+
+                // 启停是这个程序的主操作，放在标题栏右侧，状态与按钮文字保持一致
+                PowerButton.IsEnabled = !_model.IsStarting;
+                PowerButton.Content = _model.IsJoined
+                    ? "断开连接"
+                    : (_model.IsRunning ? "停止共享" : (_model.IsStarting ? "启动中…" : "启动共享"));
                 RenderPage();
             });
         }

@@ -68,6 +68,7 @@ namespace EZShare.Server
                 case "/": return HandleListing(request, settings);
                 case "/text": return HandleTextPage(request, settings);
                 case "/download": return HandleDownload(request, settings);
+                case "/api/zip": return HandleZip(request, settings);
                 case "/api/info":
                     return Json(new Dictionary<string, object> {
                         { "ok", true }, { "name", settings.ShareName },
@@ -169,6 +170,115 @@ namespace EZShare.Server
             }
             catch { }
             return result.OrderBy(e => !e.IsDirectory).ThenBy(e => e.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
+        }
+
+        /// <summary>把当前目录或选中的项目打成一个 zip，供网页批量下载。</summary>
+        private HttpResponse HandleZip(HttpRequest request, ShareSettings settings)
+        {
+            if (request.Method != "GET") return Fail("方法不允许", 405);
+            string dirRelative = PathResolver.NormalizeRelative(request.QueryValue("dir"));
+            string dir = PathResolver.Resolve(dirRelative, settings.RootPath);
+            if (dir == null) return Fail("路径越界", 403);
+            if (!Directory.Exists(dir)) return Fail("目录不存在", 404);
+
+            var names = new List<string>();
+            string raw = request.QueryValue("names");
+            if (!string.IsNullOrEmpty(raw))
+            {
+                try
+                {
+                    using (var doc = JsonDocument.Parse(raw))
+                    {
+                        if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                        {
+                            foreach (var element in doc.RootElement.EnumerateArray())
+                                if (element.ValueKind == JsonValueKind.String) names.Add(element.GetString());
+                        }
+                    }
+                }
+                catch { }
+            }
+
+            var targets = new List<string>();
+            foreach (var name in names)
+            {
+                if (string.IsNullOrEmpty(name) || name == "." || name == ".." ||
+                    name.IndexOf('/') >= 0 || name.IndexOf('\\') >= 0) continue;
+                string full = Path.Combine(dir, name);
+                if (File.Exists(full) || Directory.Exists(full)) targets.Add(full);
+            }
+            if (names.Count > 0 && targets.Count == 0) return Fail("选中的项目都不存在", 404);
+            if (names.Count == 0 && targets.Count == 0)
+                targets.AddRange(Directory.EnumerateFileSystemEntries(dir));
+            if (targets.Count == 0) return Fail("目录为空", 404);
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "EZShareZip");
+            try { Directory.CreateDirectory(tempDir); } catch { }
+            string zipPath = Path.Combine(tempDir, Guid.NewGuid().ToString("N") + ".zip");
+            try
+            {
+                using (var stream = new FileStream(zipPath, FileMode.Create, FileAccess.Write))
+                using (var archive = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create))
+                {
+                    foreach (var item in targets)
+                        AddToZip(archive, item, Path.GetFileName(item));
+                }
+            }
+            catch (Exception ex)
+            {
+                try { File.Delete(zipPath); } catch { }
+                return Fail("打包失败：" + ex.Message, 500);
+            }
+
+            CleanupZips(tempDir);
+
+            long size = new FileInfo(zipPath).Length;
+            string baseName = names.Count > 0 && targets.Count == 1 ? Path.GetFileName(targets[0]) : settings.ShareName;
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmm");
+            string downloadName = baseName + "-" + stamp + ".zip";
+
+            var response = new HttpResponse {
+                Status = 200,
+                ContentType = "application/zip",
+                FilePath = zipPath,
+                FileOffset = 0,
+                FileLength = size
+            };
+            response.Headers["Content-Disposition"] =
+                "attachment; filename=\"ezshare-" + stamp + ".zip\"; filename*=UTF-8''" + Uri.EscapeDataString(downloadName);
+            return response;
+        }
+
+        private static void AddToZip(System.IO.Compression.ZipArchive archive, string path, string entryName)
+        {
+            entryName = entryName.Replace('\\', '/');
+            if ((File.GetAttributes(path) & FileAttributes.Directory) != 0)
+            {
+                archive.CreateEntry(entryName + "/");
+                foreach (string child in Directory.EnumerateFileSystemEntries(path))
+                    AddToZip(archive, child, entryName + "/" + Path.GetFileName(child));
+            }
+            else
+            {
+                var entry = archive.CreateEntry(entryName, System.IO.Compression.CompressionLevel.Fastest);
+                using (var target = entry.Open())
+                using (var source = File.OpenRead(path))
+                    source.CopyTo(target);
+            }
+        }
+
+        /// <summary>清理一小时前生成的临时包，避免临时目录无限增长。</summary>
+        private static void CleanupZips(string directory)
+        {
+            try
+            {
+                foreach (string file in Directory.EnumerateFiles(directory, "*.zip"))
+                {
+                    if (File.GetLastWriteTimeUtc(file) < DateTime.UtcNow.AddHours(-1))
+                        try { File.Delete(file); } catch { }
+                }
+            }
+            catch { }
         }
 
         private HttpResponse HandleDownload(HttpRequest request, ShareSettings settings)
