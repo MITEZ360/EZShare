@@ -10,8 +10,12 @@ struct ContentView: View {
     @State private var toastHideTask: DispatchWorkItem?
     @State private var draftText = ""
     @State private var isDropTarget = false
-    @State private var pendingDelete: ShareEntry?
+    @State private var pendingDelete: [ShareEntry] = []
     @State private var fileQuery = ""
+    @State private var sortKey: FileSortKey = .name
+    @State private var sortAscending = true
+    @State private var selection = Set<String>()
+    @State private var selectionAnchor: String?
     /// 左列首卡实测高度，用于让右列首卡等高，避免两栏分割线错开
     @State private var leftTopHeight: CGFloat = 0
 
@@ -54,25 +58,34 @@ struct ContentView: View {
         }
         .frame(minWidth: 940, minHeight: 700)
         .overlay(alignment: .bottom) { toastOverlay }
-        .alert("删除项目", isPresented: Binding(
-            get: { pendingDelete != nil },
-            set: { if !$0 { pendingDelete = nil } }
+        .alert(pendingDelete.count > 1 ? "删除 \(pendingDelete.count) 项" : "删除项目", isPresented: Binding(
+            get: { !pendingDelete.isEmpty },
+            set: { if !$0 { pendingDelete = [] } }
         )) {
-            Button("取消", role: .cancel) { pendingDelete = nil }
+            Button("取消", role: .cancel) { pendingDelete = [] }
             Button("移到废纸篓", role: .destructive) {
-                if let entry = pendingDelete {
-                    let ok = model.trashEntry(entry)
-                    showToast(ok ? "已移到废纸篓" : "删除失败")
+                let targets = pendingDelete
+                pendingDelete = []
+                selection.removeAll()
+                selectionAnchor = nil
+                guard !targets.isEmpty else { return }
+                let done = model.trashEntries(targets)
+                if targets.count == 1 {
+                    showToast(done == 1 ? "已移到废纸篓" : "删除失败")
+                } else {
+                    showToast(done == targets.count ? "已删除 \(done) 项" : "已删除 \(done) / \(targets.count) 项")
                 }
-                pendingDelete = nil
             }
         } message: {
-            Text("确定要把“\(pendingDelete?.name ?? "")”移到废纸篓吗？")
+            Text(pendingDelete.count > 1
+                 ? "确定要把这 \(pendingDelete.count) 项移到废纸篓吗？"
+                 : "确定要把“\(pendingDelete.first?.name ?? "")”移到废纸篓吗？")
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: toastText)
         .onAppear {
             model.refreshAddresses()
             model.refreshContent()
+
         }
         .onReceive(refreshTimer) { _ in
             if model.isRunning {
@@ -358,6 +371,7 @@ struct ContentView: View {
                     .truncationMode(.head)
                 Spacer(minLength: 6)
                 ValueChip(text: "\(model.fileEntries.count) 项")
+                sortMenu
                 SoftButton(title: "添加文件", symbol: "plus") {
                     let count = model.chooseFilesToShare()
                     if count > 0 {
@@ -402,7 +416,7 @@ struct ContentView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        ForEach(filteredEntries) { entry in
+                        ForEach(visibleEntries) { entry in
                             fileRow(entry)
                             Divider().opacity(0.35)
                         }
@@ -410,6 +424,16 @@ struct ContentView: View {
                     .animation(.easeOut(duration: 0.22), value: filteredEntries.map(\.id))
                 }
             }
+            if !selectedEntries.isEmpty {
+                selectionBar
+                    .padding(.top, 8)
+                    .transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
+        }
+        .animation(.easeOut(duration: 0.18), value: selectedEntries.count)
+        .onChange(of: model.browsePath) { _ in
+            selection.removeAll()
+            selectionAnchor = nil
         }
         .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { providers in
             var collected: [URL] = []
@@ -470,11 +494,20 @@ struct ContentView: View {
     }
 
     private func fileRow(_ entry: ShareEntry) -> some View {
-        HoverSurface(corner: 8, hover: 0.06) { _ in
+        let picked = selection.contains(entry.id)
+        return HoverSurface(corner: 8, hover: 0.06) { _ in
             HStack(spacing: 9) {
                 Image(nsImage: NSWorkspace.shared.icon(forFile: model.url(for: entry).path))
                     .resizable()
                     .frame(width: 26, height: 26)
+                    .overlay(alignment: .bottomTrailing) {
+                        if picked {
+                            Image(systemName: "checkmark.circle.fill")
+                                .font(.system(size: 12, weight: .bold))
+                                .foregroundStyle(Palette.accent, Color(nsColor: .windowBackgroundColor))
+                                .offset(x: 2, y: 2)
+                        }
+                    }
 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(entry.name)
@@ -491,14 +524,148 @@ struct ContentView: View {
                     model.revealEntry(entry)
                 }
                 MiniButton(symbol: "trash", help: "移到废纸篓") {
-                    pendingDelete = entry
+                    pendingDelete = [entry]
                 }
             }
             .padding(.vertical, 5)
         }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(picked ? Palette.accent.opacity(0.14) : Color.clear)
+        )
         .contentShape(Rectangle())
-        .onTapGesture { model.openEntry(entry) }
+        // 双击打开；单击选中（⌘ 切换、⇧ 连选），与访达一致
+        .highPriorityGesture(TapGesture(count: 2).onEnded { handleOpen(entry) })
+        .onTapGesture { handleTap(entry) }
+        .contextMenu {
+            Button("打开") { handleOpen(entry) }
+            Button("在访达中显示") { model.revealEntry(entry) }
+            Divider()
+            Button("复制链接") { copyLink(entry) }
+            Divider()
+            Button("移到废纸篓", role: .destructive) { pendingDelete = [entry] }
+        }
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    // MARK: - 排序与多选
+
+    private var visibleEntries: [ShareEntry] {
+        let base = filteredEntries
+        func order(_ list: [ShareEntry]) -> [ShareEntry] {
+            let sorted: [ShareEntry]
+            switch sortKey {
+            case .name:
+                sorted = list.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            case .size:
+                sorted = list.sorted { $0.size < $1.size }
+            case .date:
+                sorted = list.sorted { $0.modified < $1.modified }
+            }
+            return sortAscending ? sorted : Array(sorted.reversed())
+        }
+        // 目录恒排在文件前面
+        return order(base.filter(\.isDirectory)) + order(base.filter { !$0.isDirectory })
+    }
+
+    private var selectedEntries: [ShareEntry] {
+        visibleEntries.filter { selection.contains($0.id) }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            ForEach(FileSortKey.allCases) { key in
+                Button {
+                    if sortKey == key {
+                        sortAscending.toggle()
+                    } else {
+                        sortKey = key
+                        sortAscending = true
+                    }
+                } label: {
+                    let mark = sortKey == key ? (sortAscending ? " ↑" : " ↓") : ""
+                    Label("\(key.title)\(mark)", systemImage: sortKey == key ? "checkmark" : key.symbol)
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help("排序：\(sortKey.title)\(sortAscending ? "升序" : "降序")")
+    }
+
+    private var selectionBar: some View {
+        let picked = selectedEntries
+        let total = picked.reduce(Int64(0)) { $0 + $1.size }
+        return HStack(spacing: 8) {
+            Text("已选 \(picked.count) 项")
+                .font(.system(size: 11, weight: .semibold))
+            if total > 0 {
+                Text(bytesText(total))
+                    .font(.system(size: 10))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 6)
+            SoftButton(title: "全选", symbol: "checkmark.circle") {
+                selection = Set(visibleEntries.map(\.id))
+                selectionAnchor = visibleEntries.first?.id
+            }
+            if picked.count == 1, let only = picked.first {
+                SoftButton(title: "复制链接", symbol: "link") { copyLink(only) }
+            }
+            SoftButton(title: "移到废纸篓", symbol: "trash") { pendingDelete = picked }
+            MiniButton(symbol: "xmark", help: "取消选择") {
+                withAnimation(.easeOut(duration: 0.15)) {
+                    selection.removeAll()
+                    selectionAnchor = nil
+                }
+            }
+        }
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .background(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(Palette.accent.opacity(0.12))
+        )
+    }
+
+    private func copyLink(_ entry: ShareEntry) {
+        guard let link = model.linkText(for: entry) else {
+            showToast("共享未启动，暂无可用链接")
+            return
+        }
+        copyToClipboard(link, feedback: "链接已复制")
+    }
+
+    private func handleTap(_ entry: ShareEntry) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let anchor = selectionAnchor,
+           let from = visibleEntries.firstIndex(where: { $0.id == anchor }),
+           let to = visibleEntries.firstIndex(where: { $0.id == entry.id }) {
+            let bounds = from <= to ? from...to : to...from
+            selection.formUnion(visibleEntries[bounds].map(\.id))
+            return
+        }
+        if flags.contains(.command) {
+            if selection.contains(entry.id) {
+                selection.remove(entry.id)
+            } else {
+                selection.insert(entry.id)
+            }
+        } else {
+            selection = [entry.id]
+        }
+        selectionAnchor = entry.id
+    }
+
+    private func handleOpen(_ entry: ShareEntry) {
+        selection.removeAll()
+        selectionAnchor = nil
+        model.openEntry(entry)
     }
 
     private var snippetList: some View {
@@ -723,6 +890,28 @@ struct ContentView: View {
 }
 
 /// 传递卡片实测高度，用于两列首卡等高对齐
+private enum FileSortKey: String, CaseIterable, Identifiable {
+    case name, size, date
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .name: return "名称"
+        case .size: return "大小"
+        case .date: return "修改时间"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .name: return "textformat.abc"
+        case .size: return "arrow.up.arrow.down"
+        case .date: return "clock"
+        }
+    }
+}
+
 private struct CardHeightKey: PreferenceKey {
     static var defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {

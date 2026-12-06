@@ -404,16 +404,31 @@ final class AppModel: ObservableObject {
     /// 把共享条目的文件/文件夹移到废纸篓。
     @discardableResult
     func trashEntry(_ entry: ShareEntry) -> Bool {
-        guard !entry.relativePath.isEmpty else { return false }
-        let target = url(for: entry)
-        guard FileManager.default.fileExists(atPath: target.path) else { return false }
-        do {
-            try FileManager.default.trashItem(at: target, resultingItemURL: nil)
-            refreshContent()
-            return true
-        } catch {
-            return false
+        trashEntries([entry]) == 1
+    }
+
+    /// 批量移到废纸篓：整批只刷新一次列表，避免逐条重建造成闪烁。
+    @discardableResult
+    func trashEntries(_ entries: [ShareEntry]) -> Int {
+        var done = 0
+        for entry in entries where !entry.relativePath.isEmpty {
+            let target = url(for: entry)
+            guard FileManager.default.fileExists(atPath: target.path) else { continue }
+            if (try? FileManager.default.trashItem(at: target, resultingItemURL: nil)) != nil {
+                done += 1
+            }
         }
+        if done > 0 { refreshContent() }
+        return done
+    }
+
+    /// 条目的可分享下载链接；本机没有可用地址时返回 nil。
+    func linkText(for entry: ShareEntry) -> String? {
+        guard let host = addresses.first else { return nil }
+        let encoded = entry.relativePath.split(separator: "/").map { part -> String in
+            String(part).addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? String(part)
+        }.joined(separator: "/")
+        return "http://\(host):\(boundPort)/download?path=\(encoded)"
     }
 
     /// 触发系统「本地网络」授权弹窗并探测权限状态（结果主线程回调）。

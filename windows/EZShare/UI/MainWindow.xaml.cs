@@ -21,6 +21,16 @@ namespace EZShare.UI
         private TextBox _textInput;
         private WrapPanel _fileList;
         private string _fileQuery = "";
+        // 文件列表：排序 / 多选
+        private string _sortKey = "name";
+        private bool _sortAsc = true;
+        private string _lastClickedPath;
+        private readonly HashSet<string> _selection = new HashSet<string>();
+        private readonly Dictionary<Border, ShareEntry> _tileEntry = new Dictionary<Border, ShareEntry>();
+        private readonly List<ShareEntry> _orderedEntries = new List<ShareEntry>();
+        private Border _selBar;
+        private TextBlock _selText;
+        private Button _copyLinkButton;
         private StackPanel _textList;
         private StackPanel _deviceList;
 

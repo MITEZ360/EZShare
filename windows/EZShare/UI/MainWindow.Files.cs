@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
@@ -35,6 +36,10 @@ namespace EZShare.UI
             var refreshButton = MakeIconTextButton("↻", "刷新");
             refreshButton.Click += (s, e) => { Theme.Spin((Button)s); _model.RefreshContent(); };
             actions.Children.Add(refreshButton);
+
+            var sortButton = MakeIconTextButton("⇅", "排序方式");
+            sortButton.Click += (s, e) => ShowSortMenu((Button)s);
+            actions.Children.Add(sortButton);
 
             var addButton = MakeIconTextButton("＋", "添加文件");
             addButton.Click += AddFiles_Click;
@@ -102,6 +107,8 @@ namespace EZShare.UI
             // 文件列表卡片
             var card = Theme.Card(16);
             _fileList = new WrapPanel { Margin = new Thickness(10) };
+            _tileEntry.Clear();
+            _orderedEntries.Clear();
 
             if (_model.FileEntries.Count == 0)
             {
@@ -123,12 +130,18 @@ namespace EZShare.UI
             }
             else
             {
-                for (int i = 0; i < _model.FileEntries.Count; i++)
-                    _fileList.Children.Add(BuildFileTile(_model.FileEntries[i], i));
+                var ordered = SortedEntries();
+                for (int i = 0; i < ordered.Count; i++)
+                    _fileList.Children.Add(BuildFileTile(ordered[i], i));
             }
             card.Child = _fileList;
             root.Children.Add(card);
+
+            _selBar = BuildSelectionBar();
+            root.Children.Add(_selBar);
+
             ApplyFileFilter();
+            UpdateSelectionBar();
 
             // 启动/停止服务提示
             if (!_model.IsRunning && !_model.IsJoined)
@@ -184,9 +197,45 @@ namespace EZShare.UI
             sp.Children.Add(meta);
             tile.Child = sp;
             tile.Tag = entry.Name;
+            _tileEntry[tile] = entry;
+            _orderedEntries.Add(entry);
+            ApplyTileStyle(tile, entry);
 
-            tile.MouseLeftButtonUp += (s, e) => _model.OpenEntry(entry);
-            tile.MouseRightButtonUp += (s, e) => ShowFileMenu(tile, entry);
+            // 与资源管理器一致：单击选中，Ctrl 切换，Shift 连选，双击打开
+            tile.MouseLeftButtonUp += (s, e) =>
+            {
+                bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+                bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+                if (shift && _lastClickedPath != null)
+                {
+                    SelectRange(entry.RelativePath);
+                }
+                else if (ctrl)
+                {
+                    ToggleSelection(entry.RelativePath);
+                }
+                else
+                {
+                    _selection.Clear();
+                    _selection.Add(entry.RelativePath);
+                    _lastClickedPath = entry.RelativePath;
+                    ApplyTileStyles();
+                    UpdateSelectionBar();
+                }
+            };
+            tile.MouseDoubleClick += (s, e) => { ClearSelection(); _model.OpenEntry(entry); };
+            tile.MouseRightButtonUp += (s, e) =>
+            {
+                if (!_selection.Contains(entry.RelativePath))
+                {
+                    _selection.Clear();
+                    _selection.Add(entry.RelativePath);
+                    _lastClickedPath = entry.RelativePath;
+                    ApplyTileStyles();
+                    UpdateSelectionBar();
+                }
+                ShowFileMenu(tile, entry);
+            };
             Theme.AttachPress(tile);
             Theme.FadeIn(tile, index);
             return tile;
@@ -220,6 +269,16 @@ namespace EZShare.UI
                 copyPath.Click += (s, e) => { var p = _model.LocalPath(entry); if (p != null) _model.Copy(p); };
                 menu.Items.Add(copyPath);
             }
+            var copyLink = new MenuItem { Header = "复制链接" };
+            copyLink.Click += (s, e) =>
+            {
+                var link = _model.EntryLink(entry);
+                if (link == null) { ShowToast("共享未启动，暂无可用链接"); return; }
+                _model.Copy(link);
+                ShowToast("链接已复制");
+            };
+            menu.Items.Add(copyLink);
+            menu.Items.Add(new Separator());
             var del = new MenuItem { Header = "删除", Foreground = Theme.RedBrush };
             del.Click += async (s, e) =>
             {
@@ -266,6 +325,204 @@ namespace EZShare.UI
             var url = _model.PrimaryUrl;
             if (string.IsNullOrEmpty(url)) { ShowToast("请先启动本机服务"); return; }
             new QRWindow(url, _model.ShareName) { Owner = this }.ShowDialog();
+        }
+
+        // ---------- 排序 / 多选 ----------
+
+        /// <summary>目录恒排在文件前，同组内按当前键排序。</summary>
+        private List<ShareEntry> SortedEntries()
+        {
+            var dirs = SortGroup(_model.FileEntries.Where(en => en.IsDirectory));
+            var files = SortGroup(_model.FileEntries.Where(en => !en.IsDirectory));
+            dirs.AddRange(files);
+            return dirs;
+        }
+
+        private List<ShareEntry> SortGroup(IEnumerable<ShareEntry> source)
+        {
+            var list = source.ToList();
+            Comparison<ShareEntry> cmp;
+            switch (_sortKey)
+            {
+                case "size": cmp = (a, b) => a.Size.CompareTo(b.Size); break;
+                case "date": cmp = (a, b) => a.Modified.CompareTo(b.Modified); break;
+                default: cmp = (a, b) => string.Compare(a.Name, b.Name, StringComparison.CurrentCultureIgnoreCase); break;
+            }
+            list.Sort((a, b) => _sortAsc ? cmp(a, b) : cmp(b, a));
+            return list;
+        }
+
+        private void ShowSortMenu(FrameworkElement anchor)
+        {
+            var menu = new ContextMenu();
+            AddSortItem(menu, "name", "名称");
+            AddSortItem(menu, "size", "大小");
+            AddSortItem(menu, "date", "修改时间");
+            menu.PlacementTarget = anchor;
+            menu.IsOpen = true;
+        }
+
+        private void AddSortItem(ContextMenu menu, string key, string label)
+        {
+            bool active = _sortKey == key;
+            var item = new MenuItem { Header = label + (active ? (_sortAsc ? "  ↑" : "  ↓") : "") };
+            item.Click += (s, e) =>
+            {
+                if (_sortKey == key) _sortAsc = !_sortAsc;
+                else { _sortKey = key; _sortAsc = true; }
+                ClearSelection();
+                RenderPage();
+            };
+            menu.Items.Add(item);
+        }
+
+        private Border BuildSelectionBar()
+        {
+            var bar = new Border
+            {
+                Background = new SolidColorBrush(Color.FromRgb(0xE6, 0xF8, 0xF3)),
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(12, 7, 12, 7),
+                Margin = new Thickness(0, 10, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            var row = new DockPanel { LastChildFill = true };
+            var buttons = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+
+            var clearButton = new Button { Content = "取消", Style = (Style)FindResource("GhostButton"), Margin = new Thickness(8, 0, 0, 0) };
+            clearButton.Click += (s, e) => ClearSelection();
+            buttons.Children.Add(clearButton);
+
+            _copyLinkButton = new Button { Content = "复制链接", Style = (Style)FindResource("GhostButton"), Margin = new Thickness(8, 0, 0, 0) };
+            _copyLinkButton.Click += (s, e) =>
+            {
+                var only = _tileEntry.Values.FirstOrDefault(en => _selection.Contains(en.RelativePath));
+                if (only == null) return;
+                var link = _model.EntryLink(only);
+                if (link == null) { ShowToast("共享未启动，暂无可用链接"); return; }
+                _model.Copy(link);
+                ShowToast("链接已复制");
+            };
+            buttons.Children.Add(_copyLinkButton);
+
+            var selectAllButton = new Button { Content = "全选", Style = (Style)FindResource("GhostButton"), Margin = new Thickness(8, 0, 0, 0) };
+            selectAllButton.Click += (s, e) => SelectAllVisible();
+            buttons.Children.Add(selectAllButton);
+
+            var deleteButton = new Button
+            {
+                Content = "删除", Style = (Style)FindResource("GhostButton"),
+                Foreground = Theme.RedBrush, Margin = new Thickness(8, 0, 0, 0)
+            };
+            deleteButton.Click += DeleteSelected_Click;
+            buttons.Children.Add(deleteButton);
+
+            _selText = new TextBlock
+            {
+                FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.InkBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            DockPanel.SetDock(buttons, Dock.Right);
+            row.Children.Add(buttons);
+            row.Children.Add(_selText);
+            bar.Child = row;
+            return bar;
+        }
+
+        private void ApplyTileStyle(Border tile, ShareEntry entry)
+        {
+            bool picked = _selection.Contains(entry.RelativePath);
+            tile.Background = new SolidColorBrush(picked ? Color.FromRgb(0xE6, 0xF8, 0xF3) : Color.FromRgb(0xF2, 0xF2, 0xF2));
+            tile.BorderBrush = new SolidColorBrush(picked ? Theme.Teal : Colors.Transparent);
+            tile.BorderThickness = new Thickness(picked ? 1.5 : 0);
+        }
+
+        private void ApplyTileStyles()
+        {
+            foreach (var pair in _tileEntry) ApplyTileStyle(pair.Key, pair.Value);
+        }
+
+        private void ToggleSelection(string path)
+        {
+            if (!_selection.Remove(path)) _selection.Add(path);
+            _lastClickedPath = path;
+            ApplyTileStyles();
+            UpdateSelectionBar();
+        }
+
+        private void SelectRange(string path)
+        {
+            int from = _orderedEntries.FindIndex(en => en.RelativePath == _lastClickedPath);
+            int to = _orderedEntries.FindIndex(en => en.RelativePath == path);
+            if (from < 0 || to < 0) { ToggleSelection(path); return; }
+            int lo = Math.Min(from, to);
+            int hi = Math.Max(from, to);
+            _selection.Clear();
+            for (int i = lo; i <= hi; i++) _selection.Add(_orderedEntries[i].RelativePath);
+            ApplyTileStyles();
+            UpdateSelectionBar();
+        }
+
+        private void SelectAllVisible()
+        {
+            _selection.Clear();
+            foreach (var pair in _tileEntry)
+            {
+                if (pair.Key.Visibility == Visibility.Visible) _selection.Add(pair.Value.RelativePath);
+            }
+            ApplyTileStyles();
+            UpdateSelectionBar();
+        }
+
+        private void ClearSelection()
+        {
+            _selection.Clear();
+            _lastClickedPath = null;
+            ApplyTileStyles();
+            UpdateSelectionBar();
+        }
+
+        private void UpdateSelectionBar()
+        {
+            if (_selBar == null) return;
+
+            // 丢掉刷新后已不存在的选中项
+            var existing = new HashSet<string>();
+            foreach (var entry in _tileEntry.Values) existing.Add(entry.RelativePath);
+            _selection.RemoveWhere(path => !existing.Contains(path));
+
+            int count = _selection.Count;
+            _selBar.Visibility = count == 0 ? Visibility.Collapsed : Visibility.Visible;
+            if (count == 0) return;
+
+            long total = 0;
+            foreach (var entry in _tileEntry.Values)
+            {
+                if (_selection.Contains(entry.RelativePath)) total += entry.Size;
+            }
+            _selText.Text = "已选 " + count + " 项" + (total > 0 ? " · " + WebUI.SizeText(total) : "");
+            if (_copyLinkButton != null)
+                _copyLinkButton.Visibility = count == 1 ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private async void DeleteSelected_Click(object sender, RoutedEventArgs e)
+        {
+            var targets = new List<ShareEntry>();
+            foreach (var entry in _tileEntry.Values)
+            {
+                if (_selection.Contains(entry.RelativePath)) targets.Add(entry);
+            }
+            if (targets.Count == 0) return;
+
+            string message = targets.Count == 1
+                ? "确定删除「" + targets[0].Name + "」吗？"
+                : "确定删除选中的 " + targets.Count + " 项吗？";
+            if (MessageBox.Show(message, "删除确认", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+
+            ClearSelection();
+            int done = await _model.DeleteEntriesAsync(targets);
+            ShowToast(done == targets.Count ? "已删除 " + done + " 项" : "已删除 " + done + " / " + targets.Count + " 项");
         }
 
         private Button MakeIconTextButton(string glyph, string tooltip)

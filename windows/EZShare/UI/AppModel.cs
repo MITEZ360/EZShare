@@ -365,6 +365,42 @@ namespace EZShare.UI
             catch { return false; }
         }
 
+        /// <summary>条目的可分享下载链接；没有可用地址时返回 null。</summary>
+        public string EntryLink(ShareEntry entry)
+        {
+            var baseUrl = PrimaryUrl;
+            if (baseUrl == null) return null;
+            var parts = entry.RelativePath.Split('/').Select(Uri.EscapeDataString);
+            return baseUrl + "/download?path=" + string.Join("/", parts);
+        }
+
+        /// <summary>批量删除：整批只刷新一次，避免逐项重建列表。</summary>
+        public async Task<int> DeleteEntriesAsync(IList<ShareEntry> entries)
+        {
+            int done = 0;
+            foreach (var entry in entries)
+            {
+                if (entry == null || string.IsNullOrEmpty(entry.RelativePath)) continue;
+                if (IsJoined)
+                {
+                    if (_remote == null) continue;
+                    if (await _remote.DeleteAsync(entry.RelativePath).ConfigureAwait(true)) done++;
+                    continue;
+                }
+                string target = PathResolver.Resolve(entry.RelativePath, _config.Snapshot.RootPath);
+                if (target == null) continue;
+                try
+                {
+                    if ((File.GetAttributes(target) & FileAttributes.Directory) != 0) Directory.Delete(target, true);
+                    else File.Delete(target);
+                    done++;
+                }
+                catch { }
+            }
+            if (done > 0) RefreshContent();
+            return done;
+        }
+
         // ---------- 设置 ----------
 
         public void UpdateSettings(string rootPath, int port, bool allowUpload, bool allowDelete, bool requireCode, string accessCode)
