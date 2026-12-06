@@ -5,15 +5,17 @@ struct ContentView: View {
     @EnvironmentObject private var model: AppModel
 
     private let refreshTimer = Timer.publish(every: 2, on: .main, in: .common).autoconnect()
-    @State private var contentTab = 0
     @State private var toastText: String?
     @State private var toastHideTask: DispatchWorkItem?
     @State private var draftText = ""
     @State private var isDropTarget = false
-    @State private var pendingDelete: [ShareEntry] = []
+    @State private var pendingFiles: [ShareEntry] = []
+    @State private var pendingTexts: [TextSnippet] = []
     @State private var fileQuery = ""
-    @State private var sortKey: FileSortKey = .name
-    @State private var sortAscending = true
+    @State private var sortKey: FileSortKey = .date
+    @State private var sortAscending = false
+    @State private var showComposer = false
+    @State private var previewSnippet: TextSnippet?
     @State private var selection = Set<String>()
     @State private var selectionAnchor: String?
     /// 左列首卡实测高度，用于让右列首卡等高，避免两栏分割线错开
@@ -32,7 +34,6 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 14) {
                         folderCard
-                        addressCard
                         contentCard
                     }
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -45,9 +46,11 @@ struct ContentView: View {
                     VStack(spacing: 14) {
                         peersCard
                         settingsCard
-                        Spacer(minLength: 0)
+                        Spacer(minLength: 14)
+                        addressCard
                     }
                     .frame(width: 356)
+                    .frame(maxHeight: .infinity, alignment: .top)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -58,28 +61,14 @@ struct ContentView: View {
         }
         .frame(minWidth: 940, minHeight: 700)
         .overlay(alignment: .bottom) { toastOverlay }
-        .alert(pendingDelete.count > 1 ? "删除 \(pendingDelete.count) 项" : "删除项目", isPresented: Binding(
-            get: { !pendingDelete.isEmpty },
-            set: { if !$0 { pendingDelete = [] } }
+        .alert(deleteAlertTitle, isPresented: Binding(
+            get: { !pendingFiles.isEmpty || !pendingTexts.isEmpty },
+            set: { if !$0 { pendingFiles = []; pendingTexts = [] } }
         )) {
-            Button("取消", role: .cancel) { pendingDelete = [] }
-            Button("移到废纸篓", role: .destructive) {
-                let targets = pendingDelete
-                pendingDelete = []
-                selection.removeAll()
-                selectionAnchor = nil
-                guard !targets.isEmpty else { return }
-                let done = model.trashEntries(targets)
-                if targets.count == 1 {
-                    showToast(done == 1 ? "已移到废纸篓" : "删除失败")
-                } else {
-                    showToast(done == targets.count ? "已删除 \(done) 项" : "已删除 \(done) / \(targets.count) 项")
-                }
-            }
+            Button("取消", role: .cancel) { pendingFiles = []; pendingTexts = [] }
+            Button("删除", role: .destructive) { confirmDelete() }
         } message: {
-            Text(pendingDelete.count > 1
-                 ? "确定要把这 \(pendingDelete.count) 项移到废纸篓吗？"
-                 : "确定要把“\(pendingDelete.first?.name ?? "")”移到废纸篓吗？")
+            Text(deleteAlertMessage)
         }
         .animation(.spring(response: 0.3, dampingFraction: 0.85), value: toastText)
         .onAppear {
@@ -257,19 +246,29 @@ struct ContentView: View {
     // MARK: - 访问地址
 
     private var addressCard: some View {
-        Card("访问地址", systemImage: "network") {
-            HStack(alignment: .top, spacing: 14) {
+        Card(
+            "访问地址",
+            systemImage: "network",
+            trailing: AnyView(
+                Group {
+                    if let primary = model.primaryURL, model.isRunning {
+                        MiniButton(symbol: "safari", help: "在浏览器中打开") { model.openInBrowser(primary) }
+                    }
+                }
+            )
+        ) {
+            HStack(alignment: .top, spacing: 12) {
                 VStack(spacing: 6) {
                     if model.urls.isEmpty {
                         missingAddressView
                     } else {
                         ForEach(model.urls, id: \.self) { url in
-                            addressRow(url)
+                            compactAddressRow(url)
                         }
                     }
                     if !model.isRunning {
-                        Text("启动共享后，局域网内的设备即可通过以上地址访问")
-                            .font(.system(size: 10.5))
+                        Text("启动共享后即可访问")
+                            .font(.system(size: 10))
                             .foregroundStyle(.secondary)
                             .frame(maxWidth: .infinity, alignment: .leading)
                             .padding(.top, 2)
@@ -277,192 +276,198 @@ struct ContentView: View {
                 }
                 .opacity(model.urls.isEmpty ? 1 : (model.isRunning ? 1 : 0.5))
 
-                VStack(spacing: 5) {
-                    if let primary = model.primaryURL {
+                if let primary = model.primaryURL {
+                    VStack(spacing: 4) {
                         QRCodeView(text: primary)
-                            .frame(width: 88, height: 88)
+                            .frame(width: 74, height: 74)
                             .opacity(model.isRunning ? 1 : 0.4)
                         Text("扫码打开")
                             .font(.system(size: 9.5))
                             .foregroundStyle(.secondary)
                     }
+                    .frame(width: 74)
                 }
             }
         }
     }
 
     private var missingAddressView: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "wifi.exclamationmark")
-                .font(.system(size: 12))
-                .foregroundStyle(Palette.warning)
-            Text("未检测到局域网地址")
-                .font(.system(size: 12))
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 6)
-            SoftButton(title: "重新检测") { model.refreshAddresses() }
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: "wifi.exclamationmark")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Palette.warning)
+                Text("未检测到局域网地址")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            SoftButton(title: "重新检测", symbol: "arrow.clockwise") { model.refreshAddresses() }
         }
-        .padding(.horizontal, 10)
-        .frame(height: 34)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 9)
+        .padding(.vertical, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(
             RoundedRectangle(cornerRadius: 9, style: .continuous)
                 .fill(Color.primary.opacity(0.045))
         )
     }
 
-    private func addressRow(_ url: String) -> some View {
+    /// 右下角窄栏里的地址行：只留复制，双击整行用浏览器打开
+    private func compactAddressRow(_ url: String) -> some View {
         HoverSurface(corner: 9, base: 0.045, hover: 0.09, pointer: false) { _ in
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
                 Text(url)
-                    .font(.system(size: 12.5, design: .monospaced))
+                    .font(.system(size: 11.5, design: .monospaced))
                     .textSelection(.enabled)
                     .lineLimit(1)
-                Spacer(minLength: 6)
-                MiniButton(symbol: "doc.on.doc", help: "复制地址") { copyToClipboard(url, feedback: "地址已复制") }
-                MiniButton(symbol: "safari", help: "在浏览器中打开") { model.openInBrowser(url) }
+                    .truncationMode(.middle)
+                Spacer(minLength: 2)
+                MiniButton(symbol: "doc.on.doc", help: "复制地址") {
+                    copyToClipboard(url, feedback: "地址已复制")
+                }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 34)
+            .padding(.horizontal, 8)
+            .frame(height: 32)
         }
+        .contentShape(Rectangle())
+        .onTapGesture(count: 2) { model.openInBrowser(url) }
+        .help("双击在浏览器中打开")
     }
 
-    // MARK: - 共享内容
+    // MARK: - 共享内容（文件与文本同一列表）
 
     private var contentCard: some View {
-        Card(
-            "共享内容",
-            systemImage: "square.grid.2x2",
-            trailing: AnyView(
-                Picker("", selection: $contentTab) {
-                    Text("文件").tag(0)
-                    Text("文本").tag(1)
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .frame(width: 128)
-            ),
-            fillHeight: true
-        ) {
-            VStack(spacing: 8) {
-                if contentTab == 0 {
-                    fileBrowser
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                } else {
-                    snippetList
-                        .transition(.opacity.combined(with: .move(edge: .bottom)))
-                }
-            }
-            .frame(maxHeight: .infinity, alignment: .top)
-            .animation(.easeOut(duration: 0.2), value: contentTab)
+        Card("共享内容", systemImage: "square.grid.2x2", fillHeight: true) {
+            contentBrowser
+                .frame(maxHeight: .infinity, alignment: .top)
         }
         .frame(maxHeight: .infinity, alignment: .top)
     }
 
-    private var fileBrowser: some View {
+    private var contentBrowser: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
-                if !model.browsePath.isEmpty {
-                    MiniButton(symbol: "chevron.left", help: "上一级") { model.goUp() }
-                }
-                Text(model.browseDisplayName)
-                    .font(.system(size: 11.5, weight: .semibold))
-                    .lineLimit(1)
-                    .truncationMode(.head)
-                Spacer(minLength: 6)
-                ValueChip(text: "\(model.fileEntries.count) 项")
-                sortMenu
-                SoftButton(title: "添加文件", symbol: "plus") {
-                    let count = model.chooseFilesToShare()
-                    if count > 0 {
-                        showToast(count == 1 ? "已添加 1 个文件" : "已添加 \(count) 个文件")
-                    }
-                }
-            }
-            .padding(.bottom, 8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                    .opacity(isDropTarget ? 1 : 0)
-            )
+            contentToolbar
 
-            if model.fileEntries.count > 6 {
+            if model.fileEntries.count + model.snippets.count > 6 {
                 fileSearchField
                     .padding(.bottom, 8)
             }
 
-            if model.fileEntries.isEmpty {
-                VStack(spacing: 5) {
-                    Image(systemName: "tray")
-                        .font(.system(size: 18, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text("这个目录是空的")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
-            } else if filteredEntries.isEmpty {
-                VStack(spacing: 5) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 16, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text("没有匹配「\(fileQuery)」的项目")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(visibleEntries) { entry in
-                            fileRow(entry)
-                            Divider().opacity(0.35)
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.22), value: filteredEntries.map(\.id))
-                }
-            }
-            if !selectedEntries.isEmpty {
+            contentList
+
+            if !selectedItems.isEmpty {
                 selectionBar
                     .padding(.top, 8)
                     .transition(.opacity.combined(with: .move(edge: .bottom)))
             }
         }
-        .animation(.easeOut(duration: 0.18), value: selectedEntries.count)
-        .onChange(of: model.browsePath) { _ in
-            selection.removeAll()
-            selectionAnchor = nil
-        }
-        .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { providers in
-            var collected: [URL] = []
-            let group = DispatchGroup()
-            for provider in providers {
-                group.enter()
-                _ = provider.loadObject(ofClass: NSURL.self) { object, _ in
-                    DispatchQueue.main.async {
-                        if let url = object as? URL { collected.append(url) }
-                        group.leave()
-                    }
-                }
-            }
-            group.notify(queue: .main) {
-                let count = model.addFiles(collected)
-                if count > 0 {
-                    showToast(count == 1 ? "已添加 1 个文件" : "已添加 \(count) 个文件")
-                }
-            }
-            return true
-        }
-        // 撑满卡片剩余空间，ScrollView 才有可压缩的高度上限（否则长列表直接顶出窗口）
+        .animation(.easeOut(duration: 0.18), value: selectedItems.count)
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
+                .opacity(isDropTarget ? 1 : 0)
+        )
+        .onChange(of: model.browsePath) { _ in clearSelection() }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { handleDrop($0) }
         .frame(maxHeight: .infinity, alignment: .top)
+        .popover(isPresented: $showComposer, arrowEdge: .bottom) { composerPopover }
+        .sheet(isPresented: Binding(
+            get: { previewSnippet != nil },
+            set: { if !$0 { previewSnippet = nil } }
+        )) {
+            if let snippet = previewSnippet { textPreviewSheet(snippet) }
+        }
     }
 
-    private var filteredEntries: [ShareEntry] {
-        let query = fileQuery.trimmingCharacters(in: .whitespaces)
-        guard !query.isEmpty else { return model.fileEntries }
-        return model.fileEntries.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    private var contentToolbar: some View {
+        HStack(spacing: 6) {
+            if !model.browsePath.isEmpty {
+                MiniButton(symbol: "chevron.left", help: "上一级") { model.goUp() }
+            }
+            Text(model.browseDisplayName)
+                .font(.system(size: 11.5, weight: .semibold))
+                .lineLimit(1)
+                .truncationMode(.head)
+            Spacer(minLength: 6)
+            ValueChip(text: contentCountText)
+            sortMenu
+            OutlineButton(title: "发文本", symbol: "text.bubble") { showComposer = true }
+            SolidButton(title: "添加文件", symbol: "plus") { addFilesViaPanel() }
+        }
+        .padding(.bottom, 8)
+    }
+
+    private var contentCountText: String {
+        if model.browsePath.isEmpty, !model.snippets.isEmpty {
+            return "\(model.fileEntries.count) 项 · \(model.snippets.count) 条文本"
+        }
+        return "\(model.fileEntries.count) 项"
+    }
+
+    @ViewBuilder
+    private var contentList: some View {
+        if visibleItems.isEmpty {
+            if !trimmedQuery.isEmpty {
+                placeholderRow(icon: "magnifyingglass", title: "没有匹配「\(trimmedQuery)」的内容")
+            } else if model.browsePath.isEmpty {
+                dropZone
+            } else {
+                placeholderRow(icon: "tray", title: "这个目录是空的")
+            }
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(visibleItems) { item in
+                        contentRow(item)
+                        Divider().opacity(0.35)
+                    }
+                }
+                .animation(.easeOut(duration: 0.22), value: visibleItems.map(\.id))
+            }
+        }
+    }
+
+    private func placeholderRow(icon: String, title: String) -> some View {
+        VStack(spacing: 5) {
+            Image(systemName: icon)
+                .font(.system(size: 18, weight: .light))
+                .foregroundStyle(.tertiary)
+            Text(title)
+                .font(.system(size: 11))
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 22)
+    }
+
+    private var dropZone: some View {
+        VStack(spacing: 9) {
+            Image(systemName: "tray.and.arrow.down")
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(Palette.accent.opacity(0.8))
+
+            VStack(spacing: 2) {
+                Text("把文件拖到这里，或发一段文本")
+                    .font(.system(size: 12, weight: .medium))
+                Text("拖进来的文件会复制到共享目录，局域网设备随即可见")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
+
+            HStack(spacing: 8) {
+                SolidButton(title: "添加文件", symbol: "plus") { addFilesViaPanel() }
+                OutlineButton(title: "发文本", symbol: "text.bubble") { showComposer = true }
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 26)
+        .background(
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.10), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
+        )
     }
 
     private var fileSearchField: some View {
@@ -470,7 +475,7 @@ struct ContentView: View {
             Image(systemName: "magnifyingglass")
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.tertiary)
-            TextField("筛选当前目录的文件", text: $fileQuery)
+            TextField("搜索文件名或文本内容", text: $fileQuery)
                 .textFieldStyle(.plain)
                 .font(.system(size: 11.5))
             if !fileQuery.isEmpty {
@@ -482,7 +487,7 @@ struct ContentView: View {
                         .foregroundStyle(.tertiary)
                 }
                 .buttonStyle(.plain)
-                .help("清除筛选")
+                .help("清除搜索")
             }
         }
         .padding(.horizontal, 9)
@@ -493,66 +498,33 @@ struct ContentView: View {
         )
     }
 
-    private func fileRow(_ entry: ShareEntry) -> some View {
-        let picked = selection.contains(entry.id)
-        return HoverSurface(corner: 8, hover: 0.06) { _ in
-            HStack(spacing: 9) {
-                Image(nsImage: NSWorkspace.shared.icon(forFile: model.url(for: entry).path))
-                    .resizable()
-                    .frame(width: 26, height: 26)
-                    .overlay(alignment: .bottomTrailing) {
-                        if picked {
-                            Image(systemName: "checkmark.circle.fill")
-                                .font(.system(size: 12, weight: .bold))
-                                .foregroundStyle(Palette.accent, Color(nsColor: .windowBackgroundColor))
-                                .offset(x: 2, y: 2)
-                        }
-                    }
+    // MARK: - 混合列表排序
 
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(entry.name)
-                        .font(.system(size: 12.5, weight: entry.isDirectory ? .semibold : .regular))
-                        .lineLimit(1)
-                    Text("\(entry.isDirectory ? "文件夹" : bytesText(entry.size)) · \(dateText(entry.modified))")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                }
-
-                Spacer(minLength: 6)
-
-                MiniButton(symbol: "arrow.up.forward.app", help: "在访达中显示") {
-                    model.revealEntry(entry)
-                }
-                MiniButton(symbol: "trash", help: "移到废纸篓") {
-                    pendingDelete = [entry]
-                }
-            }
-            .padding(.vertical, 5)
-        }
-        .background(
-            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(picked ? Palette.accent.opacity(0.14) : Color.clear)
-        )
-        .contentShape(Rectangle())
-        // 双击打开；单击选中（⌘ 切换、⇧ 连选），与访达一致
-        .highPriorityGesture(TapGesture(count: 2).onEnded { handleOpen(entry) })
-        .onTapGesture { handleTap(entry) }
-        .contextMenu {
-            Button("打开") { handleOpen(entry) }
-            Button("在访达中显示") { model.revealEntry(entry) }
-            Divider()
-            Button("复制链接") { copyLink(entry) }
-            Divider()
-            Button("移到废纸篓", role: .destructive) { pendingDelete = [entry] }
-        }
-        .transition(.opacity.combined(with: .move(edge: .top)))
+    private var trimmedQuery: String {
+        fileQuery.trimmingCharacters(in: .whitespaces)
     }
 
-    // MARK: - 排序与多选
+    private var matchedFiles: [ShareEntry] {
+        let query = trimmedQuery
+        guard !query.isEmpty else { return model.fileEntries }
+        return model.fileEntries.filter { $0.name.localizedCaseInsensitiveContains(query) }
+    }
 
-    private var visibleEntries: [ShareEntry] {
-        let base = filteredEntries
-        func order(_ list: [ShareEntry]) -> [ShareEntry] {
+    /// 文本没有目录层级，只在共享根目录参与列表
+    private var matchedTexts: [TextSnippet] {
+        guard model.browsePath.isEmpty else { return [] }
+        let query = trimmedQuery
+        guard !query.isEmpty else { return model.snippets }
+        return model.snippets.filter { $0.content.localizedCaseInsensitiveContains(query) }
+    }
+
+    private var visibleItems: [ContentItem] {
+        let files = matchedFiles
+        let dirs = files.filter(\.isDirectory)
+        let plain = files.filter { !$0.isDirectory }
+        let texts = matchedTexts.sorted { $0.createdAt > $1.createdAt }
+
+        func ordered(_ list: [ShareEntry]) -> [ShareEntry] {
             let sorted: [ShareEntry]
             switch sortKey {
             case .name:
@@ -564,12 +536,31 @@ struct ContentView: View {
             }
             return sortAscending ? sorted : Array(sorted.reversed())
         }
-        // 目录恒排在文件前面
-        return order(base.filter(\.isDirectory)) + order(base.filter { !$0.isDirectory })
+
+        // 目录恒排在最前
+        let dirItems = ordered(dirs).map(ContentItem.file)
+
+        switch sortKey {
+        case .date:
+            // 时间排序：文本与文件按时间一起排，谁新谁在上
+            let mixed: [ContentItem] = ordered(plain).map(ContentItem.file) + texts.map(ContentItem.text)
+            return dirItems + mixed.sorted { sortAscending ? $0.date < $1.date : $0.date > $1.date }
+        case .name, .size:
+            // 文本没有名称和大小，固定落在文件之后，内部按时间倒序
+            return dirItems + ordered(plain).map(ContentItem.file) + texts.map(ContentItem.text)
+        }
     }
 
-    private var selectedEntries: [ShareEntry] {
-        visibleEntries.filter { selection.contains($0.id) }
+    private var selectedItems: [ContentItem] {
+        visibleItems.filter { selection.contains($0.id) }
+    }
+
+    private var selectedFiles: [ShareEntry] {
+        selectedItems.compactMap(\.file)
+    }
+
+    private var selectedTexts: [TextSnippet] {
+        selectedItems.compactMap(\.text)
     }
 
     private var sortMenu: some View {
@@ -580,7 +571,7 @@ struct ContentView: View {
                         sortAscending.toggle()
                     } else {
                         sortKey = key
-                        sortAscending = true
+                        sortAscending = (key != .date)
                     }
                 } label: {
                     let mark = sortKey == key ? (sortAscending ? " ↑" : " ↓") : ""
@@ -598,31 +589,151 @@ struct ContentView: View {
         .help("排序：\(sortKey.title)\(sortAscending ? "升序" : "降序")")
     }
 
+    // MARK: - 行
+
+    private func contentRow(_ item: ContentItem) -> some View {
+        let picked = selection.contains(item.id)
+        return HoverSurface(corner: 8, hover: 0.06) { _ in
+            HStack(spacing: 9) {
+                rowIcon(item, picked: picked)
+
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(rowTitle(item))
+                        .font(.system(size: 12.5, weight: item.file?.isDirectory == true ? .semibold : .regular))
+                        .lineLimit(1)
+                    Text(rowSubtitle(item))
+                        .font(.system(size: 9.5))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 6)
+                rowActions(item)
+            }
+            .padding(.vertical, 5)
+        }
+        .background(
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(picked ? Palette.accent.opacity(0.14) : Color.clear)
+        )
+        .contentShape(Rectangle())
+        // 双击打开；单击选中（⌘ 切换、⇧ 连选），与访达一致
+        .highPriorityGesture(TapGesture(count: 2).onEnded { openItem(item) })
+        .onTapGesture { tapItem(item) }
+        .contextMenu { rowMenu(item) }
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    @ViewBuilder
+    private func rowIcon(_ item: ContentItem, picked: Bool) -> some View {
+        Group {
+            switch item {
+            case .file(let entry):
+                Image(nsImage: NSWorkspace.shared.icon(forFile: model.url(for: entry).path))
+                    .resizable()
+            case .text:
+                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                    .fill(Palette.accent.opacity(0.14))
+                    .overlay(
+                        Image(systemName: "text.alignleft")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(Palette.accent)
+                    )
+            }
+        }
+        .frame(width: 26, height: 26)
+        .overlay(alignment: .bottomTrailing) {
+            if picked {
+                Image(systemName: "checkmark.circle.fill")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Palette.accent, Color(nsColor: .windowBackgroundColor))
+                    .offset(x: 2, y: 2)
+            }
+        }
+    }
+
+    private func rowTitle(_ item: ContentItem) -> String {
+        switch item {
+        case .file(let entry):
+            return entry.name
+        case .text(let snippet):
+            let line = snippet.content.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            return trimmed.isEmpty ? "（空白文本）" : trimmed
+        }
+    }
+
+    private func rowSubtitle(_ item: ContentItem) -> String {
+        switch item {
+        case .file(let entry):
+            return "\(entry.isDirectory ? "文件夹" : bytesText(entry.size)) · \(dateText(entry.modified))"
+        case .text(let snippet):
+            return "文本 · \(snippet.content.count) 字符 · \(dateText(snippet.createdAt))"
+        }
+    }
+
+    @ViewBuilder
+    private func rowActions(_ item: ContentItem) -> some View {
+        switch item {
+        case .file(let entry):
+            MiniButton(symbol: "arrow.up.forward.app", help: "在访达中显示") { model.revealEntry(entry) }
+            MiniButton(symbol: "trash", help: "移到废纸篓") { requestDelete([.file(entry)]) }
+        case .text(let snippet):
+            MiniButton(symbol: "doc.on.doc", help: "复制全文") {
+                copyToClipboard(snippet.content, feedback: "文本已复制")
+            }
+            MiniButton(symbol: "trash", help: "删除文本") { requestDelete([.text(snippet)]) }
+        }
+    }
+
+    @ViewBuilder
+    private func rowMenu(_ item: ContentItem) -> some View {
+        switch item {
+        case .file(let entry):
+            Button("打开") { openItem(item) }
+            Button("在访达中显示") { model.revealEntry(entry) }
+            Divider()
+            Button("复制链接") { copyLink(entry) }
+            Divider()
+            Button("移到废纸篓", role: .destructive) { requestDelete([.file(entry)]) }
+        case .text(let snippet):
+            Button("查看全文") { previewSnippet = snippet }
+            Button("复制内容") { copyToClipboard(snippet.content, feedback: "文本已复制") }
+            Divider()
+            Button("删除", role: .destructive) { requestDelete([.text(snippet)]) }
+        }
+    }
+
+    // MARK: - 选择
+
     private var selectionBar: some View {
-        let picked = selectedEntries
-        let total = picked.reduce(Int64(0)) { $0 + $1.size }
+        let picked = selectedItems
+        let totalBytes = selectedFiles.reduce(Int64(0)) { $0 + $1.size }
         return HStack(spacing: 8) {
             Text("已选 \(picked.count) 项")
                 .font(.system(size: 11, weight: .semibold))
-            if total > 0 {
-                Text(bytesText(total))
+            if totalBytes > 0 {
+                Text(bytesText(totalBytes))
                     .font(.system(size: 10))
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 6)
             SoftButton(title: "全选", symbol: "checkmark.circle") {
-                selection = Set(visibleEntries.map(\.id))
-                selectionAnchor = visibleEntries.first?.id
+                selection = Set(visibleItems.map(\.id))
+                selectionAnchor = visibleItems.first?.id
             }
             if picked.count == 1, let only = picked.first {
-                SoftButton(title: "复制链接", symbol: "link") { copyLink(only) }
-            }
-            SoftButton(title: "移到废纸篓", symbol: "trash") { pendingDelete = picked }
-            MiniButton(symbol: "xmark", help: "取消选择") {
-                withAnimation(.easeOut(duration: 0.15)) {
-                    selection.removeAll()
-                    selectionAnchor = nil
+                if let file = only.file {
+                    SoftButton(title: "复制链接", symbol: "link") { copyLink(file) }
+                } else if let snippet = only.text {
+                    SoftButton(title: "复制内容", symbol: "doc.on.doc") {
+                        copyToClipboard(snippet.content, feedback: "文本已复制")
+                    }
                 }
+            }
+            SoftButton(title: "删除", symbol: "trash") { requestDelete(picked) }
+            MiniButton(symbol: "xmark", help: "取消选择") {
+                withAnimation(.easeOut(duration: 0.15)) { clearSelection() }
             }
         }
         .padding(.horizontal, 10)
@@ -633,6 +744,42 @@ struct ContentView: View {
         )
     }
 
+    private func tapItem(_ item: ContentItem) {
+        let flags = NSEvent.modifierFlags
+        if flags.contains(.shift), let anchor = selectionAnchor,
+           let from = visibleItems.firstIndex(where: { $0.id == anchor }),
+           let to = visibleItems.firstIndex(where: { $0.id == item.id }) {
+            let bounds = from <= to ? from...to : to...from
+            selection.formUnion(visibleItems[bounds].map(\.id))
+            return
+        }
+        if flags.contains(.command) {
+            if selection.contains(item.id) {
+                selection.remove(item.id)
+            } else {
+                selection.insert(item.id)
+            }
+        } else {
+            selection = [item.id]
+        }
+        selectionAnchor = item.id
+    }
+
+    private func openItem(_ item: ContentItem) {
+        switch item {
+        case .file(let entry):
+            clearSelection()
+            model.openEntry(entry)
+        case .text(let snippet):
+            previewSnippet = snippet
+        }
+    }
+
+    private func clearSelection() {
+        selection.removeAll()
+        selectionAnchor = nil
+    }
+
     private func copyLink(_ entry: ShareEntry) {
         guard let link = model.linkText(for: entry) else {
             showToast("共享未启动，暂无可用链接")
@@ -641,71 +788,107 @@ struct ContentView: View {
         copyToClipboard(link, feedback: "链接已复制")
     }
 
-    private func handleTap(_ entry: ShareEntry) {
-        let flags = NSEvent.modifierFlags
-        if flags.contains(.shift), let anchor = selectionAnchor,
-           let from = visibleEntries.firstIndex(where: { $0.id == anchor }),
-           let to = visibleEntries.firstIndex(where: { $0.id == entry.id }) {
-            let bounds = from <= to ? from...to : to...from
-            selection.formUnion(visibleEntries[bounds].map(\.id))
+    // MARK: - 删除
+
+    private func requestDelete(_ items: [ContentItem]) {
+        pendingFiles = items.compactMap(\.file)
+        pendingTexts = items.compactMap(\.text)
+    }
+
+    private var deleteItemCount: Int {
+        pendingFiles.count + pendingTexts.count
+    }
+
+    private var deleteAlertTitle: String {
+        deleteItemCount > 1 ? "删除 \(deleteItemCount) 项" : "删除项目"
+    }
+
+    private var deleteAlertMessage: String {
+        if pendingFiles.isEmpty {
+            return pendingTexts.count > 1
+                ? "确定要删除这 \(pendingTexts.count) 条文本吗？删除后无法恢复。"
+                : "确定要删除这条文本吗？删除后无法恢复。"
+        }
+        if pendingTexts.isEmpty {
+            if pendingFiles.count == 1 {
+                return "确定要把“\(pendingFiles[0].name)”移到废纸篓吗？"
+            }
+            return "确定要把这 \(pendingFiles.count) 项移到废纸篓吗？"
+        }
+        return "\(pendingFiles.count) 个文件将移到废纸篓（可恢复），\(pendingTexts.count) 条文本将被永久删除。"
+    }
+
+    private func confirmDelete() {
+        let files = pendingFiles
+        let texts = pendingTexts
+        pendingFiles = []
+        pendingTexts = []
+        clearSelection()
+        guard !files.isEmpty || !texts.isEmpty else { return }
+
+        for snippet in texts { model.deleteSnippet(snippet) }
+
+        if files.isEmpty {
+            showToast(texts.count > 1 ? "已删除 \(texts.count) 条文本" : "已删除文本")
             return
         }
-        if flags.contains(.command) {
-            if selection.contains(entry.id) {
-                selection.remove(entry.id)
+
+        let done = model.trashEntries(files)
+        if texts.isEmpty {
+            if files.count == 1 {
+                showToast(done == 1 ? "已移到废纸篓" : "删除失败")
             } else {
-                selection.insert(entry.id)
+                showToast(done == files.count ? "已删除 \(done) 项" : "已删除 \(done) / \(files.count) 项")
             }
         } else {
-            selection = [entry.id]
+            showToast("已删除 \(done + texts.count) 项")
         }
-        selectionAnchor = entry.id
     }
 
-    private func handleOpen(_ entry: ShareEntry) {
-        selection.removeAll()
-        selectionAnchor = nil
-        model.openEntry(entry)
+    // MARK: - 添加与拖放
+
+    private func addFilesViaPanel() {
+        let count = model.chooseFilesToShare()
+        if count > 0 {
+            showToast(count == 1 ? "已添加 1 个文件" : "已添加 \(count) 个文件")
+        }
     }
 
-    private var snippetList: some View {
-        VStack(spacing: 8) {
-            textComposer
-            if model.snippets.isEmpty {
-                VStack(spacing: 5) {
-                    Image(systemName: "text.bubble")
-                        .font(.system(size: 18, weight: .light))
-                        .foregroundStyle(.tertiary)
-                    Text("还没有共享的文本")
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 22)
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0) {
-                        ForEach(model.snippets, id: \.id) { snippet in
-                            snippetRow(snippet)
-                            Divider().opacity(0.35)
-                        }
-                    }
-                    .animation(.easeOut(duration: 0.22), value: model.snippets.map(\.id))
+    private func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        var collected: [URL] = []
+        let group = DispatchGroup()
+        for provider in providers {
+            group.enter()
+            _ = provider.loadObject(ofClass: NSURL.self) { object, _ in
+                DispatchQueue.main.async {
+                    if let url = object as? URL { collected.append(url) }
+                    group.leave()
                 }
             }
         }
-        .frame(maxHeight: .infinity, alignment: .top)
+        group.notify(queue: .main) {
+            let count = model.addFiles(collected)
+            if count > 0 {
+                showToast(count == 1 ? "已添加 1 个文件" : "已添加 \(count) 个文件")
+            }
+        }
+        return true
     }
 
-    private var textComposer: some View {
-        VStack(alignment: .leading, spacing: 6) {
+    // MARK: - 发送文本
+
+    private var composerPopover: some View {
+        VStack(alignment: .leading, spacing: 9) {
             Text("发送文本")
-                .font(.system(size: 10.5, weight: .semibold))
+                .font(.system(size: 12, weight: .semibold))
+            Text("发送后出现在共享列表里，局域网设备可直接复制。")
+                .font(.system(size: 10.5))
                 .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
 
             TextEditor(text: $draftText)
                 .font(.system(size: 12))
-                .frame(height: 62)
+                .frame(width: 316, height: 104)
                 .scrollContentBackground(.hidden)
                 .padding(6)
                 .background(
@@ -716,15 +899,29 @@ struct ContentView: View {
                                 .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
                         )
                 )
+                .overlay(alignment: .topLeading) {
+                    if draftText.isEmpty {
+                        Text("输入要分享的文本…")
+                            .font(.system(size: 12))
+                            .foregroundStyle(.tertiary)
+                            .padding(.horizontal, 11)
+                            .padding(.vertical, 14)
+                            .allowsHitTesting(false)
+                    }
+                }
 
-            HStack(spacing: 6) {
+            HStack(spacing: 8) {
                 Text("\(draftText.count) 字符")
                     .font(.system(size: 9.5))
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 6)
-                SoftButton(title: "发送到共享", symbol: "paperplane") { sendDraft() }
+                SoftButton(title: "取消") { showComposer = false }
+                SolidButton(title: "发送", symbol: "paperplane") { sendDraft() }
+                    .keyboardShortcut(.return, modifiers: .command)
             }
         }
+        .padding(14)
+        .frame(width: 344)
     }
 
     private func sendDraft() {
@@ -732,34 +929,45 @@ struct ContentView: View {
         guard !text.isEmpty else { return }
         if model.sendText(text) {
             draftText = ""
-            showToast("文本已发送")
+            showComposer = false
+            showToast(model.browsePath.isEmpty ? "文本已发送" : "文本已发送，回到根目录可查看")
         } else {
             showToast("发送失败：内容为空或超过 1MB")
         }
     }
 
-    private func snippetRow(_ snippet: TextSnippet) -> some View {
-        HoverSurface(corner: 8, hover: 0.06, pointer: false) { _ in
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(snippet.content.replacingOccurrences(of: "\n", with: " "))
-                        .font(.system(size: 11.5))
-                        .lineLimit(2)
-                    Text("\(dateText(snippet.createdAt)) · \(snippet.content.count) 字符")
-                        .font(.system(size: 9.5))
-                        .foregroundStyle(.secondary)
-                }
+    private func textPreviewSheet(_ snippet: TextSnippet) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(systemName: "text.alignleft")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(Palette.accent)
+                Text("文本 · \(dateText(snippet.createdAt))")
+                    .font(.system(size: 12.5, weight: .semibold))
+                Spacer(minLength: 8)
+                Text("\(snippet.content.count) 字符")
+                    .font(.system(size: 10.5))
+                    .foregroundStyle(.secondary)
+            }
 
-                Spacer(minLength: 6)
+            ScrollView {
+                Text(snippet.content)
+                    .font(.system(size: 12.5))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(minHeight: 220)
 
-                VStack(spacing: 2) {
-                    MiniButton(symbol: "doc.on.doc", help: "复制全文") { copyToClipboard(snippet.content, feedback: "文本已复制") }
-                    MiniButton(symbol: "trash", help: "删除") { model.deleteSnippet(snippet) }
+            HStack(spacing: 8) {
+                Spacer(minLength: 0)
+                SoftButton(title: "关闭") { previewSnippet = nil }
+                SolidButton(title: "复制全文", symbol: "doc.on.doc") {
+                    copyToClipboard(snippet.content, feedback: "文本已复制")
                 }
             }
-            .padding(.vertical, 6)
         }
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .padding(18)
+        .frame(width: 520)
     }
 
     private func dateText(_ date: Date) -> String {
@@ -889,6 +1097,34 @@ struct ContentView: View {
     }()
 }
 
+/// 共享列表里的一行：文件或文本。两者在界面上是同一类内容，只是来源不同。
+enum ContentItem: Identifiable {
+    case file(ShareEntry)
+    case text(TextSnippet)
+
+    var id: String {
+        switch self {
+        case .file(let entry): return "f:" + entry.id
+        case .text(let snippet): return "t:" + snippet.id
+        }
+    }
+
+    var file: ShareEntry? {
+        if case .file(let entry) = self { return entry }
+        return nil
+    }
+
+    var text: TextSnippet? {
+        if case .text(let snippet) = self { return snippet }
+        return nil
+    }
+
+    /// 排序用的时间：文件取修改时间，文本取发送时间
+    var date: Date {
+        file?.modified ?? text?.createdAt ?? .distantPast
+    }
+}
+
 /// 传递卡片实测高度，用于两列首卡等高对齐
 private enum FileSortKey: String, CaseIterable, Identifiable {
     case name, size, date
@@ -899,7 +1135,7 @@ private enum FileSortKey: String, CaseIterable, Identifiable {
         switch self {
         case .name: return "名称"
         case .size: return "大小"
-        case .date: return "修改时间"
+        case .date: return "时间"
         }
     }
 

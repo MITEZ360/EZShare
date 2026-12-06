@@ -274,6 +274,87 @@ struct ValueChip: View {
     }
 }
 
+/// 实心强调按钮：用于内容区的主操作（添加文件、发送、复制）。
+struct SolidButton: View {
+    let title: String
+    var symbol: String?
+    let action: () -> Void
+
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10.5, weight: .bold))
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Palette.accent.opacity(hovering ? 0.88 : 1))
+            )
+            .foregroundStyle(Color.white)
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { active in
+            guard active != hovering else { return }
+            hovering = active
+            if active { NSCursor.pointingHand.push() } else { NSCursor.pointingHand.pop() }
+        }
+    }
+}
+
+/// 描边按钮：与 SolidButton 同尺寸，用于并列的次一级主操作。
+struct OutlineButton: View {
+    let title: String
+    var symbol: String?
+    let action: () -> Void
+
+    @Environment(\.colorScheme) private var scheme
+    @State private var hovering = false
+
+    private var tint: Color {
+        scheme == .dark ? Palette.accent : Palette.accentDeep
+    }
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if let symbol {
+                    Image(systemName: symbol)
+                        .font(.system(size: 10.5, weight: .semibold))
+                }
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 30)
+            .background(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Palette.accent.opacity(hovering ? 0.15 : 0.07))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .strokeBorder(Palette.accent.opacity(hovering ? 0.55 : 0.35), lineWidth: 1.2)
+            )
+            .foregroundStyle(tint)
+        }
+        .buttonStyle(.plain)
+        .animation(.easeOut(duration: 0.12), value: hovering)
+        .onHover { active in
+            guard active != hovering else { return }
+            hovering = active
+            if active { NSCursor.pointingHand.push() } else { NSCursor.pointingHand.pop() }
+        }
+    }
+}
+
 struct SoftButton: View {
     let title: String
     var symbol: String?
