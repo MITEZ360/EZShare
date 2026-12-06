@@ -320,6 +320,36 @@ object ShareManager {
         return ok
     }
 
+    /// 批量删除：整批只刷新一次，避免列表逐项重建导致闪烁。
+    suspend fun deleteEntries(entries: List<ShareEntry>): Int {
+        if (entries.isEmpty()) return 0
+        var done = 0
+        for (entry in entries) {
+            val ok = when (_state.value.mode) {
+                SessionMode.REMOTE -> remote?.delete(entry.relativePath) == true
+                else -> root.delete(entry.relativePath)
+            }
+            if (ok) done++ else notify("「${entry.name}」删除失败")
+        }
+        refresh()
+        return done
+    }
+
+    /// 条目的可分享链接：本机模式取第一个可用地址，远程模式取对方地址。
+    fun linkFor(entry: ShareEntry): String? {
+        return when (_state.value.mode) {
+            SessionMode.REMOTE -> remote?.downloadUrl(entry.relativePath)
+            SessionMode.LOCAL -> {
+                val host = _state.value.addresses.firstOrNull() ?: return null
+                val encoded = entry.relativePath.split("/").joinToString("/") { part ->
+                    java.net.URLEncoder.encode(part, "UTF-8").replace("+", "%20")
+                }
+                "http://$host:${_state.value.port}/download?path=$encoded"
+            }
+            else -> null
+        }
+    }
+
     suspend fun addFiles(uris: List<Uri>): Int {
         var count = 0
         for (uri in uris) {

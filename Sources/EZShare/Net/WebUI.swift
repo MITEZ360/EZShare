@@ -193,7 +193,8 @@ enum WebUI {
         data-dir="\(esc(relativePath))" data-upload="\(settings.allowUpload ? "1" : "0")" data-delete="\(settings.allowDelete ? "1" : "0")"
         """
 
-        return shell(title: "\(settings.shareName) · EZShare", bodyAttributes: attributes, content: content, includeScript: true)
+        let pageTitle = settings.shareName == "EZShare" ? "EZShare" : "\(settings.shareName) · EZShare"
+        return shell(title: pageTitle, bodyAttributes: attributes, content: content, includeScript: true)
     }
 
     private static func breadcrumbs(_ relativePath: String) -> String {
@@ -224,7 +225,7 @@ enum WebUI {
         let sizeCell = entry.isDirectory ? "—" : sizeText(entry.size)
         let subCell = entry.isDirectory
             ? "文件夹"
-            : "\(sizeText(entry.size)) · \(dateText(entry.modified))"
+            : "<span class=\"sz\">\(sizeText(entry.size))</span><span class=\"tm\">\(dateText(entry.modified))</span>"
 
         var actions = ""
         if entry.isDirectory {

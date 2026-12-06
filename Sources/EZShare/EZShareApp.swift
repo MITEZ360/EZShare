@@ -42,6 +42,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         setupMenuBar()
+        handleSnapshotRequest()
+    }
+
+    /// 诊断入口：`EZShare --snapshot <out.png> [--autostart]`。
+    /// 把主窗口内容渲染成 PNG 后退出，用于无法获得屏幕录制权限时检查界面。
+    private func handleSnapshotRequest() {
+        let args = CommandLine.arguments
+        guard let index = args.firstIndex(of: "--snapshot"), index + 1 < args.count else { return }
+        let path = args[index + 1]
+        let autostart = args.contains("--autostart")
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            if autostart { self?.model?.start() }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.6) { [weak self] in
+            defer { NSApp.terminate(nil) }
+            guard let window = self?.resolveMainWindow(),
+                  let view = window.contentView else {
+                FileHandle.standardError.write(Data("SNAPSHOT: no window\n".utf8))
+                return
+            }
+            if let sizeIndex = CommandLine.arguments.firstIndex(of: "--size"),
+               sizeIndex + 1 < CommandLine.arguments.count {
+                let parts = CommandLine.arguments[sizeIndex + 1].split(separator: "x")
+                if parts.count == 2, let w = Double(parts[0]), let h = Double(parts[1]) {
+                    window.setContentSize(NSSize(width: w, height: h))
+                    window.layoutIfNeeded()
+                    view.layoutSubtreeIfNeeded()
+                }
+            }
+            view.layoutSubtreeIfNeeded()
+            if CommandLine.arguments.contains("--scroll-end") {
+                // 验证滚动：把列表滚到底部，截图应显示最后一项
+                if let scroll = Self.findListScrollView(in: view) {
+                    let docHeight = scroll.documentView?.bounds.height ?? 0
+                    let viewport = scroll.contentView.bounds.height
+                    let maxY = max(0, docHeight - viewport)
+                    print("SNAPSHOT scroll: doc=\(Int(docHeight)) viewport=\(Int(viewport)) maxY=\(Int(maxY))")
+                    scroll.contentView.scroll(to: NSPoint(x: 0, y: maxY))
+                    scroll.reflectScrolledClipView(scroll.contentView)
+                    view.layoutSubtreeIfNeeded()
+                }
+            }
+            var written = false
+            if let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) {
+                view.cacheDisplay(in: view.bounds, to: rep)
+                if let png = rep.representation(using: .png, properties: [:]) {
+                    try? png.write(to: URL(fileURLWithPath: path))
+                    written = true
+                }
+            }
+            // 同时导出一份 PDF：控件（NSSwitch 等）在 PDF 绘制路径下的外观更接近真机
+            if let pdf = view.dataWithPDF(inside: view.bounds) as Data? {
+                try? pdf.write(to: URL(fileURLWithPath: path + ".pdf"))
+            }
+            print(written ? "SNAPSHOT_OK \(path)" : "SNAPSHOT_FAIL")
+        }
+    }
+
+    /// 找出内容超出视口的那个 NSScrollView（即文件/文本列表）
+    private static func findListScrollView(in view: NSView) -> NSScrollView? {
+        var all: [NSScrollView] = []
+        func walk(_ v: NSView) {
+            if let scroll = v as? NSScrollView { all.append(scroll) }
+            for sub in v.subviews { walk(sub) }
+        }
+        walk(view)
+        return all
+            .filter { ($0.documentView?.bounds.height ?? 0) > $0.contentView.bounds.height + 1 }
+            .max { lhs, rhs in
+                lhs.frame.width * lhs.frame.height < rhs.frame.width * rhs.frame.height
+            }
     }
 
     /// 由界面里的 WindowAccessor 回调，锁定真正的主窗口

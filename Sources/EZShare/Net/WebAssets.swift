@@ -112,6 +112,7 @@ th[aria-sort="descending"] .ind{opacity:.9;transform:rotate(180deg)}
 th[aria-sort] {color:var(--text)}
 /* 移动端在文件名下方补一行大小/时间，避免隐藏列后信息全丢 */
 .fsub{display:none;font-size:11.5px;color:var(--muted);margin-top:1px;font-variant-numeric:tabular-nums}
+.fsub .tm{white-space:nowrap}
 
 /* ---------- 勾选与批量下载 ---------- */
 th.sel,td.sel{width:40px;padding-right:0;padding-left:16px}
@@ -159,7 +160,8 @@ tr:hover .act{opacity:1}
 @media (max-width:720px){
   td.time,th.time{display:none}
   td.size,th.size{display:none}
-  .fsub{display:block}
+  /* 窄屏下大小与时间各占一行：横排会在日期中间硬折行，看着像排坏了 */
+  .fsub{display:flex;flex-direction:column;line-height:1.35}
   thead th{padding-top:8px;padding-bottom:8px}
   tbody td{padding-top:10px;padding-bottom:10px}
   thead th,tbody td{padding-left:12px;padding-right:12px}

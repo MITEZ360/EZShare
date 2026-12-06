@@ -93,7 +93,8 @@ $table
 $footer
 """
         val attrs = "data-dir=\"${esc(relativePath)}\" data-upload=\"${if (settings.allowUpload) "1" else "0"}\" data-delete=\"${if (settings.allowDelete) "1" else "0"}\""
-        return shell("$shareName · EZShare", attrs, content)
+        val pageTitle = if (shareName == "EZShare") "EZShare" else "$shareName · EZShare"
+        return shell(pageTitle, attrs, content)
     }
 
     private fun breadcrumbs(path: String): String {
@@ -128,7 +129,7 @@ $footer
             actions += """<button class="btn ghost icon act" data-del="$encoded" data-isdir="$isDir" data-name-text="${esc(entry.name)}" title="删除">$trashIcon</button>"""
         }
         val size = if (entry.isDirectory) "—" else sizeText(entry.size)
-        val sub = if (entry.isDirectory) "文件夹" else "${sizeText(entry.size)} · ${dateText(entry.modified)}"
+        val sub = if (entry.isDirectory) "文件夹" else "<span class=\"sz\">${sizeText(entry.size)}</span><span class=\"tm\">${dateText(entry.modified)}</span>"
         val epoch = entry.modified / 1000
         return """<tr data-name="${esc(entry.name)}" data-path="${esc(child)}" data-size="${if (entry.isDirectory) 0 else entry.size}" data-time="$epoch" data-isdir="$isDir"><td class="sel"><input type="checkbox" class="pick" aria-label="选择 ${esc(entry.name)}"></td><td class="name"><a class="rowlink" href="$href"${if (entry.isDirectory) "" else " target=\"_blank\" rel=\"noopener\""}><span class="icon ${MimeTypes.label(entry.name, entry.isDirectory)}">$fileIcon</span><span class="meta"><span class="fname" title="${esc(entry.name)}">${esc(entry.name)}</span><span class="fsub">$sub</span></span></a></td><td class="size">$size</td><td class="time">${dateText(entry.modified)}</td><td class="actions">$actions</td></tr>"""
     }
@@ -164,7 +165,8 @@ $list
 </main>
 $footer
 """
-        return shell("文本 · $shareName · EZShare", "data-text=\"1\"", content)
+        val textTitle = if (shareName == "EZShare") "文本 · EZShare" else "文本 · $shareName · EZShare"
+        return shell(textTitle, "data-text=\"1\"", content)
     }
 
     private fun snippetRow(snippet: TextSnippet, allowDelete: Boolean): String {

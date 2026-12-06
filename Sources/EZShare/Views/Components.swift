@@ -61,6 +61,11 @@ struct Card<Content: View>: View {
     let title: String
     let systemImage: String
     var trailing: AnyView?
+    /// 卡片高度是否吃满可用空间。内容里有 ScrollView 时必须为 true，
+    /// 否则 VStack 会按内容理想高度排布，列表一长就顶出窗口且无法滚动。
+    var fillHeight: Bool
+    /// 最小高度。必须作用在卡片内部（背景之前），加在卡片外面只会撑高占位、背景不跟着长。
+    var minHeight: CGFloat
     @ViewBuilder var content: () -> Content
     @Environment(\.colorScheme) private var scheme
 
@@ -68,11 +73,15 @@ struct Card<Content: View>: View {
         _ title: String,
         systemImage: String,
         trailing: AnyView? = nil,
+        fillHeight: Bool = false,
+        minHeight: CGFloat = 0,
         @ViewBuilder content: @escaping () -> Content
     ) {
         self.title = title
         self.systemImage = systemImage
         self.trailing = trailing
+        self.fillHeight = fillHeight
+        self.minHeight = minHeight
         self.content = content
     }
 
@@ -93,9 +102,15 @@ struct Card<Content: View>: View {
                 if let trailing { trailing }
             }
             content()
+                .frame(maxHeight: fillHeight ? .infinity : nil, alignment: .top)
         }
         .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(
+            minWidth: 0, maxWidth: .infinity,
+            minHeight: minHeight > 0 ? minHeight : nil,
+            maxHeight: fillHeight ? .infinity : nil,
+            alignment: .topLeading
+        )
         .background(shape.fill(Palette.card(scheme)))
         .shadow(color: .black.opacity(scheme == .dark ? 0 : 0.05), radius: 5, x: 0, y: 2)
     }

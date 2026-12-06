@@ -198,6 +198,16 @@ fun AppRoot() {
                 }
             },
             onDelete = { entry -> scope.launch { ShareManager.deleteEntry(entry) } },
+            onDeleteMany = { entries -> scope.launch { ShareManager.deleteEntries(entries) } },
+            onCopyLink = { entry ->
+                val link = ShareManager.linkFor(entry)
+                if (link != null) {
+                    copy(context, link)
+                    Toast.makeText(context, "链接已复制", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "暂时没有可用地址", Toast.LENGTH_SHORT).show()
+                }
+            },
             onSend = { text ->
                 scope.launch {
                     if (!ShareManager.addText(text)) Toast.makeText(context, "内容不能为空", Toast.LENGTH_SHORT).show()
@@ -437,6 +447,8 @@ private fun MainShell(
     onMkdir: (String) -> Unit,
     onOpen: (com.ezshare.android.server.ShareEntry) -> Unit,
     onDelete: (com.ezshare.android.server.ShareEntry) -> Unit,
+    onDeleteMany: (List<com.ezshare.android.server.ShareEntry>) -> Unit,
+    onCopyLink: (com.ezshare.android.server.ShareEntry) -> Unit,
     onSend: (String) -> Unit,
     onCopy: (String) -> Unit,
     onDeleteText: (String) -> Unit,
@@ -523,7 +535,9 @@ private fun MainShell(
         Box(Modifier.padding(padding).fillMaxSize()) {
             Crossfade(targetState = tab, animationSpec = tween(180), label = "tab") { target ->
                 when (target) {
-                    0 -> FilesScreen(state, onPickFiles, onPickFolder, onMkdir, onOpen, onDelete)
+                    0 -> FilesScreen(
+                        state, onPickFiles, onPickFolder, onMkdir, onOpen, onDelete, onDeleteMany, onCopyLink
+                    )
                     1 -> TextsScreen(state, onSend, onCopy, onDeleteText)
                     2 -> DevicesScreen(state, onJoin)
                     3 -> SettingsScreen(state, onPickTree, onRegenerateCode, onUpdateSettings, onStopLocal, onLeaveRemote)

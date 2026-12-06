@@ -12,6 +12,8 @@ struct ContentView: View {
     @State private var isDropTarget = false
     @State private var pendingDelete: ShareEntry?
     @State private var fileQuery = ""
+    /// 左列首卡实测高度，用于让右列首卡等高，避免两栏分割线错开
+    @State private var leftTopHeight: CGFloat = 0
 
     var body: some View {
         ZStack {
@@ -29,6 +31,13 @@ struct ContentView: View {
                         addressCard
                         contentCard
                     }
+                    .frame(maxHeight: .infinity, alignment: .top)
+                    .onPreferenceChange(CardHeightKey.self) { value in
+                        // 布局区间内同步改 @State 会被丢弃，丢到下一轮 runloop 才生效
+                        DispatchQueue.main.async {
+                            if abs(leftTopHeight - value) > 0.5 { leftTopHeight = value }
+                        }
+                    }
                     VStack(spacing: 14) {
                         peersCard
                         settingsCard
@@ -43,7 +52,7 @@ struct ContentView: View {
             .padding(.bottom, 18)
             .animation(.easeOut(duration: 0.25), value: model.localNetworkStatus)
         }
-        .frame(minWidth: 940, minHeight: 640)
+        .frame(minWidth: 940, minHeight: 700)
         .overlay(alignment: .bottom) { toastOverlay }
         .alert("删除项目", isPresented: Binding(
             get: { pendingDelete != nil },
@@ -125,7 +134,7 @@ struct ContentView: View {
             VStack(alignment: .leading, spacing: 1) {
                 Text("EZShare")
                     .font(.system(size: 17, weight: .semibold))
-                Text("局域网文件共享 · \(model.shareName)")
+                Text(model.shareName == "EZShare" ? "局域网文件共享" : "局域网文件共享 · \(model.shareName)")
                     .font(.system(size: 10.5))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -225,6 +234,11 @@ struct ContentView: View {
                 Spacer(minLength: 0)
             }
         }
+        .background(
+            GeometryReader { proxy in
+                Color.clear.preference(key: CardHeightKey.self, value: proxy.size.height)
+            }
+        )
     }
 
     // MARK: - 访问地址
@@ -314,7 +328,8 @@ struct ContentView: View {
                 .pickerStyle(.segmented)
                 .labelsHidden()
                 .frame(width: 128)
-            )
+            ),
+            fillHeight: true
         ) {
             VStack(spacing: 8) {
                 if contentTab == 0 {
@@ -325,6 +340,7 @@ struct ContentView: View {
                         .transition(.opacity.combined(with: .move(edge: .bottom)))
                 }
             }
+            .frame(maxHeight: .infinity, alignment: .top)
             .animation(.easeOut(duration: 0.2), value: contentTab)
         }
         .frame(maxHeight: .infinity, alignment: .top)
@@ -415,6 +431,8 @@ struct ContentView: View {
             }
             return true
         }
+        // 撑满卡片剩余空间，ScrollView 才有可压缩的高度上限（否则长列表直接顶出窗口）
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var filteredEntries: [ShareEntry] {
@@ -509,6 +527,7 @@ struct ContentView: View {
                 }
             }
         }
+        .frame(maxHeight: .infinity, alignment: .top)
     }
 
     private var textComposer: some View {
@@ -595,7 +614,8 @@ struct ContentView: View {
             systemImage: "network",
             trailing: AnyView(
                 MiniButton(symbol: "arrow.clockwise", help: "重新发现", spinsOnTap: true) { model.refreshPeers() }
-            )
+            ),
+            minHeight: leftTopHeight
         ) {
             if model.peers.isEmpty {
                 VStack(spacing: 4) {
@@ -645,7 +665,7 @@ struct ContentView: View {
                     title: "端口",
                     subtitle: model.isRunning ? "停止共享后可修改" : "被占用时自动顺延"
                 ) {
-                    TextField("", value: $model.port, format: .number)
+                    TextField("", value: $model.port, format: .number.grouping(.never))
                         .textFieldStyle(.roundedBorder)
                         .multilineTextAlignment(.center)
                         .frame(width: 66)
@@ -700,4 +720,12 @@ struct ContentView: View {
         formatter.countStyle = .file
         return formatter
     }()
+}
+
+/// 传递卡片实测高度，用于两列首卡等高对齐
+private struct CardHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
 }

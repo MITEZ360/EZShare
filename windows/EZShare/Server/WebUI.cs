@@ -144,7 +144,8 @@ namespace EZShare.Server
 
             string attrs = "data-dir=\"" + Esc(relativePath) + "\" data-upload=\"" + (settings.AllowUpload ? "1" : "0") +
                 "\" data-delete=\"" + (settings.AllowDelete ? "1" : "0") + "\" data-base=\"" + Esc(baseUrl) + "\"";
-            return Shell(settings.ShareName + " · EZShare", attrs, Topbar(settings.ShareName, "files") + sb, true);
+            string pageTitle = settings.ShareName == "EZShare" ? "EZShare" : settings.ShareName + " · EZShare";
+            return Shell(pageTitle, attrs, Topbar(settings.ShareName, "files") + sb, true);
         }
 
         private static string Breadcrumbs(string relativePath)
@@ -181,7 +182,7 @@ namespace EZShare.Server
                     .Append(isDir).Append("\" data-name-text=\"").Append(Esc(entry.Name)).Append("\" title=\"删除\">").Append(TrashIcon).Append("</button>");
             var category = entry.IsDirectory ? FileCategory.Folder : MimeTypes.Category(entry.Name);
             string sizeCell = entry.IsDirectory ? "—" : SizeText(entry.Size);
-            string subCell = entry.IsDirectory ? "文件夹" : SizeText(entry.Size) + " · " + DateText(entry.Modified);
+            string subCell = entry.IsDirectory ? "文件夹" : "<span class=\"sz\">" + SizeText(entry.Size) + "</span><span class=\"tm\">" + DateText(entry.Modified) + "</span>";
             long epoch = (long)(entry.Modified.ToUniversalTime() - TimeCompat.UnixEpoch).TotalSeconds;
             return "<tr data-name=\"" + Esc(entry.Name) + "\" data-path=\"" + Esc(childPath) + "\" data-size=\"" + (entry.IsDirectory ? 0 : entry.Size) +
                 "\" data-time=\"" + epoch + "\" data-isdir=\"" + isDir + "\">" +
@@ -217,7 +218,8 @@ namespace EZShare.Server
                 sb.Append("</div>");
             }
             sb.Append("</div></main>").Append(Footer);
-            return Shell("文本 · " + settings.ShareName + " · EZShare", "data-text=\"1\"", Topbar(settings.ShareName, "text") + "<main>" + sb, true);
+            string textTitle = settings.ShareName == "EZShare" ? "文本 · EZShare" : "文本 · " + settings.ShareName + " · EZShare";
+            return Shell(textTitle, "data-text=\"1\"", Topbar(settings.ShareName, "text") + "<main>" + sb, true);
         }
 
         private static string SnippetRow(TextSnippet snippet, bool allowDelete)
