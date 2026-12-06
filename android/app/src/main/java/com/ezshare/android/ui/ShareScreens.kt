@@ -141,7 +141,8 @@ fun FilesScreen(
         bottomBar = {
             if (selecting) {
                 SelectionBar(
-                    count = selected.size,
+                    // 只统计当前列表里仍存在的选中项，刷新后不留幽灵计数
+                    count = ordered.count { it.relativePath in selected },
                     total = ordered.size,
                     canDelete = state.allowDelete,
                     onSelectAll = {
