@@ -14,7 +14,6 @@ struct ContentView: View {
     @State private var fileQuery = ""
     @State private var sortKey: FileSortKey = .date
     @State private var sortAscending = false
-    @State private var showComposer = false
     @State private var previewSnippet: TextSnippet?
     @State private var selection = Set<String>()
     @State private var selectionAnchor: String?
@@ -34,6 +33,7 @@ struct ContentView: View {
                 HStack(alignment: .top, spacing: 14) {
                     VStack(spacing: 14) {
                         folderCard
+                        sendCard
                         contentCard
                     }
                     .frame(maxHeight: .infinity, alignment: .top)
@@ -336,6 +336,84 @@ struct ContentView: View {
         .help("双击在浏览器中打开")
     }
 
+    // MARK: - 发送（文件拖放 + 文本输入）
+
+    private var sendCard: some View {
+        Card("发送", systemImage: "paperplane") {
+            HStack(alignment: .center, spacing: 10) {
+                fileDropZone
+                textComposerField
+                SolidButton(
+                    title: "发送",
+                    symbol: "paperplane",
+                    isEnabled: !draftText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ) { sendDraft() }
+                    .help("输入文本后即可发送")
+            }
+        }
+    }
+
+    private var fileDropZone: some View {
+        HStack(spacing: 8) {
+            Spacer(minLength: 0)
+            Image(systemName: "arrow.down.doc")
+                .font(.system(size: 15, weight: .regular))
+                .foregroundStyle(Palette.accent)
+            VStack(alignment: .leading, spacing: 1) {
+                Text("拖入文件")
+                    .font(.system(size: 11.5, weight: .semibold))
+                Text("或点击选择")
+                    .font(.system(size: 9.5))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(width: 178, height: 58)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(Palette.accent.opacity(isDropTarget ? 0.13 : 0.04))
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(
+                    Palette.accent.opacity(isDropTarget ? 0.9 : 0.35),
+                    style: StrokeStyle(lineWidth: 1.4, dash: [5, 4])
+                )
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .onTapGesture { addFilesViaPanel() }
+        .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { handleDrop($0) }
+        .help("拖文件到这里，或点击选择文件")
+        .animation(.easeOut(duration: 0.15), value: isDropTarget)
+    }
+
+    private var textComposerField: some View {
+        TextEditor(text: $draftText)
+            .font(.system(size: 12))
+            .frame(height: 58)
+            .scrollContentBackground(.hidden)
+            .padding(6)
+            .background(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .fill(Color.primary.opacity(0.045))
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 9, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(0.07), lineWidth: 1)
+            )
+            .overlay(alignment: .topLeading) {
+                if draftText.isEmpty {
+                    Text("输入要分享的文本…")
+                        .font(.system(size: 12))
+                        .foregroundStyle(.tertiary)
+                        .padding(.horizontal, 11)
+                        .padding(.vertical, 13)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(maxWidth: .infinity)
+    }
+
     // MARK: - 共享内容（文件与文本同一列表）
 
     private var contentCard: some View {
@@ -364,15 +442,9 @@ struct ContentView: View {
             }
         }
         .animation(.easeOut(duration: 0.18), value: selectedItems.count)
-        .overlay(
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .strokeBorder(Palette.accent, style: StrokeStyle(lineWidth: 2, dash: [6, 4]))
-                .opacity(isDropTarget ? 1 : 0)
-        )
         .onChange(of: model.browsePath) { _ in clearSelection() }
         .onDrop(of: [.fileURL], isTargeted: $isDropTarget) { handleDrop($0) }
         .frame(maxHeight: .infinity, alignment: .top)
-        .popover(isPresented: $showComposer, arrowEdge: .bottom) { composerPopover }
         .sheet(isPresented: Binding(
             get: { previewSnippet != nil },
             set: { if !$0 { previewSnippet = nil } }
@@ -393,8 +465,6 @@ struct ContentView: View {
             Spacer(minLength: 6)
             ValueChip(text: contentCountText)
             sortMenu
-            OutlineButton(title: "发文本", symbol: "text.bubble") { showComposer = true }
-            SolidButton(title: "添加文件", symbol: "plus") { addFilesViaPanel() }
         }
         .padding(.bottom, 8)
     }
@@ -412,7 +482,7 @@ struct ContentView: View {
             if !trimmedQuery.isEmpty {
                 placeholderRow(icon: "magnifyingglass", title: "没有匹配「\(trimmedQuery)」的内容")
             } else if model.browsePath.isEmpty {
-                dropZone
+                placeholderRow(icon: "tray", title: "还没有内容，用上方发送区添加文件或文本")
             } else {
                 placeholderRow(icon: "tray", title: "这个目录是空的")
             }
@@ -440,34 +510,6 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 22)
-    }
-
-    private var dropZone: some View {
-        VStack(spacing: 9) {
-            Image(systemName: "tray.and.arrow.down")
-                .font(.system(size: 22, weight: .light))
-                .foregroundStyle(Palette.accent.opacity(0.8))
-
-            VStack(spacing: 2) {
-                Text("把文件拖到这里，或发一段文本")
-                    .font(.system(size: 12, weight: .medium))
-                Text("拖进来的文件会复制到共享目录，局域网设备随即可见")
-                    .font(.system(size: 10.5))
-                    .foregroundStyle(.secondary)
-            }
-
-            HStack(spacing: 8) {
-                SolidButton(title: "添加文件", symbol: "plus") { addFilesViaPanel() }
-                OutlineButton(title: "发文本", symbol: "text.bubble") { showComposer = true }
-            }
-            .padding(.top, 2)
-        }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 26)
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.10), style: StrokeStyle(lineWidth: 1.5, dash: [7, 5]))
-        )
     }
 
     private var fileSearchField: some View {
@@ -877,59 +919,11 @@ struct ContentView: View {
 
     // MARK: - 发送文本
 
-    private var composerPopover: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            Text("发送文本")
-                .font(.system(size: 12, weight: .semibold))
-            Text("发送后出现在共享列表里，局域网设备可直接复制。")
-                .font(.system(size: 10.5))
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-
-            TextEditor(text: $draftText)
-                .font(.system(size: 12))
-                .frame(width: 316, height: 104)
-                .scrollContentBackground(.hidden)
-                .padding(6)
-                .background(
-                    RoundedRectangle(cornerRadius: 8, style: .continuous)
-                        .fill(Color.primary.opacity(0.045))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                        )
-                )
-                .overlay(alignment: .topLeading) {
-                    if draftText.isEmpty {
-                        Text("输入要分享的文本…")
-                            .font(.system(size: 12))
-                            .foregroundStyle(.tertiary)
-                            .padding(.horizontal, 11)
-                            .padding(.vertical, 14)
-                            .allowsHitTesting(false)
-                    }
-                }
-
-            HStack(spacing: 8) {
-                Text("\(draftText.count) 字符")
-                    .font(.system(size: 9.5))
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 6)
-                SoftButton(title: "取消") { showComposer = false }
-                SolidButton(title: "发送", symbol: "paperplane") { sendDraft() }
-                    .keyboardShortcut(.return, modifiers: .command)
-            }
-        }
-        .padding(14)
-        .frame(width: 344)
-    }
-
     private func sendDraft() {
         let text = draftText.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         if model.sendText(text) {
             draftText = ""
-            showComposer = false
             showToast(model.browsePath.isEmpty ? "文本已发送" : "文本已发送，回到根目录可查看")
         } else {
             showToast("发送失败：内容为空或超过 1MB")

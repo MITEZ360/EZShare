@@ -278,6 +278,7 @@ struct ValueChip: View {
 struct SolidButton: View {
     let title: String
     var symbol: String?
+    var isEnabled: Bool = true
     let action: () -> Void
 
     @State private var hovering = false
@@ -296,14 +297,17 @@ struct SolidButton: View {
             .frame(height: 30)
             .background(
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Palette.accent.opacity(hovering ? 0.88 : 1))
+                    .fill(isEnabled
+                          ? Palette.accent.opacity(hovering ? 0.88 : 1)
+                          : Color.primary.opacity(0.055))
             )
-            .foregroundStyle(Color.white)
+            .foregroundStyle(isEnabled ? Color.white : Color.secondary)
         }
         .buttonStyle(.plain)
+        .disabled(!isEnabled)
         .animation(.easeOut(duration: 0.12), value: hovering)
         .onHover { active in
-            guard active != hovering else { return }
+            guard isEnabled, active != hovering else { return }
             hovering = active
             if active { NSCursor.pointingHand.push() } else { NSCursor.pointingHand.pop() }
         }
