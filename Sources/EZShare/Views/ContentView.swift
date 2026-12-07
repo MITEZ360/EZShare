@@ -46,7 +46,6 @@ struct ContentView: View {
                     VStack(spacing: 14) {
                         peersCard
                         settingsCard
-                        Spacer(minLength: 14)
                         addressCard
                     }
                     .frame(width: 356)
@@ -1028,7 +1027,7 @@ struct ContentView: View {
     // MARK: - 设置
 
     private var settingsCard: some View {
-        Card("设置", systemImage: "slider.horizontal.3") {
+        Card("设置", systemImage: "slider.horizontal.3", fillHeight: true) {
             VStack(spacing: 11) {
                 SettingRow(
                     title: "端口",
